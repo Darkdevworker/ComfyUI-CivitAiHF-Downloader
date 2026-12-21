@@ -1,0 +1,32 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+html,body{margin:0;background:#000}
+iframe{border:0;width:393px;height:852px;display:block}
+</style></head><body>
+<iframe id="f" src="/"></iframe>
+<script>
+const f = document.getElementById('f');
+const tab = new URLSearchParams(location.search).get('tab') || 'civitai';
+f.addEventListener('load', function () {
+  const d = f.contentDocument;
+  const host = d.querySelector('header');
+  if (host) host.style.display = 'none';
+  const rail = d.querySelector('#civ-rail');
+  if (rail) rail.style.display = 'none';
+  const stage = d.querySelector('#civ-stage');
+  if (stage) stage.style.width = '393px';
+  const main = d.querySelector('main');
+  if (main) main.style.display = 'block';
+  d.body.style.margin = '0';
+  let tries = 0;
+  const timer = setInterval(function () {
+    const btn = d.querySelector('.cvt-tab[data-tab="' + tab + '"]');
+    if (btn) {
+      btn.click();
+      clearInterval(timer);
+    }
+    if (++tries > 80) clearInterval(timer);
+  }, 50);
+});
+</script>
+</body></html>

@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CivitAI · HF Downloader — Redesign Preview</title>
+<style>
+/* ============================================================
+   TOKENS — dark OLED shell, single accent, AA-checked text
+   ============================================================ */
+:root{
+  --bg:            #0A0E14;
+  --surface:       #10161F;
+  --surface-2:     #161D28;
+  --surface-3:     #1E2634;
+  --border:        #232C3B;
+  --border-strong: #344054;
+  --text:          #E8EDF5;
+  --text-dim:      #8A97AB;
+  --text-faint:    #7B879B;
+  --accent:        #1281F4;   /* brand blue — icons, links, focus */
+  --accent-fill:   #0B6BD6;   /* darker fill: white label hits 5.1:1 */
+  --accent-fill-h: #0D74E0;
+  --accent-soft:   rgba(18,129,244,.14);
+  --accent-line:   rgba(18,129,244,.45);
+  --green:         #22C55E;
+  --green-soft:    rgba(34,197,94,.14);
+  --amber:         #F59E0B;
+  --amber-soft:    rgba(245,158,11,.14);
+  --red:           #EF4444;
+  --red-soft:      rgba(239,68,68,.14);
+  --purple:        #A78BFA;
+  --radius:        12px;
+  --radius-sm:     8px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+[hidden]{display:none !important}
+html,body{height:100%}
+body{
+  font-family:-apple-system,"Segoe UI",system-ui,Roboto,Helvetica,Arial,sans-serif;
+  background:#05070B;color:var(--text);
+  display:flex;justify-content:center;align-items:flex-start;
+  min-height:100vh;padding:20px;gap:26px;flex-wrap:wrap;
+  -webkit-font-smoothing:antialiased;
+}
+
+/* ============================================================
+   PANEL
+   ============================================================ */
+.panel{
+  width:394px;
+  height:clamp(560px, calc(100vh - 40px), 852px);
+  background:var(--bg);
+  border:1px solid #1A2130;border-radius:18px;
+  overflow:hidden;display:flex;flex-direction:column;
+  box-shadow:0 24px 64px rgba(0,0,0,.6);
+  position:relative;flex:none;
+}
+
+/* header — brand + live status stay pinned on every tab */
+.header{
+  display:flex;align-items:center;gap:10px;
+  padding:12px 14px 10px;flex:none;
+  border-bottom:1px solid var(--border);
+}
+.brand{display:flex;align-items:center;gap:8px;min-width:0}
+.brand svg{width:19px;height:19px;flex:none}
+.brand .name{font-size:14px;font-weight:700;letter-spacing:.2px;white-space:nowrap}
+.brand .name em{font-style:normal;color:var(--text-dim);font-weight:500}
+.header .spring{flex:1}
+.status{
+  display:inline-flex;align-items:center;gap:6px;flex:none;
+  font-size:10.5px;font-weight:700;color:var(--green);
+  background:var(--green-soft);padding:4px 9px;border-radius:999px;letter-spacing:.3px;
+}
+.status .dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 6px var(--green)}
+
+/* tabs — 4 icon+label tabs that fit 393px with no scroll */
+.tabs{display:flex;gap:2px;padding:8px 10px 0;flex:none}
+.tab{
+  appearance:none;border:0;background:transparent;color:var(--text-dim);
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  height:34px;padding:0 5px;border-radius:9px;
+  flex:1 1 0;min-width:0;
+  font-size:11px;font-weight:600;font-family:inherit;
+  cursor:pointer;white-space:nowrap;
+  transition:color .15s,background .15s;
+}
+.tab svg{width:13px;height:13px;flex:none}
+.tab:hover{color:var(--text);background:var(--surface-2)}
+.tab.active{
+  color:#fff;
+  background:linear-gradient(180deg,rgba(18,129,244,.28),rgba(18,129,244,.14));
+  box-shadow:inset 0 0 0 1px var(--accent-line);
+}
+.tab.active svg{color:#6DB6FF}
+
+/* scroll body */
+.scroll{
+  overflow-y:auto;flex:1;padding:14px;display:none;
+  scrollbar-width:thin;scrollbar-color:var(--border) transparent;
+}
+.scroll.show{display:block}
+.scroll::-webkit-scrollbar{width:8px}
+.scroll::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
+
+/* atoms */
+.card{
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:14px;
+}
+.card + .card{margin-top:10px}
+.section-title{
+  display:flex;align-items:center;gap:7px;
+  font-size:10.5px;font-weight:700;letter-spacing:1.2px;
+  color:var(--text-dim);text-transform:uppercase;
+  margin:16px 2px 9px;
+}
+.section-title svg{width:14px;height:14px;color:var(--accent);flex:none}
+.section-title .end{margin-left:auto;font-size:10px;letter-spacing:.4px;text-transform:none;color:var(--text-faint);font-weight:600}
+
+.btn{
+  appearance:none;border:0;font-family:inherit;cursor:pointer;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  height:36px;padding:0 14px;border-radius:var(--radius-sm);
+  font-size:12.5px;font-weight:600;
+  transition:background .15s,box-shadow .15s,transform .05s;
+}
+.btn svg{width:15px;height:15px}
+.btn:active{transform:translateY(1px)}
+.btn:focus-visible,.tab:focus-visible,.chip:focus-visible,input:focus-visible,
+select:focus-visible,.seg button:focus-visible,.go:focus-visible,.save:focus-visible,.sw:focus-visible{
+  outline:2px solid var(--accent);outline-offset:2px;
+}
+.btn-primary{
+  background:var(--accent-fill);color:#fff;
+  box-shadow:0 0 0 1px rgba(255,255,255,.10) inset,0 4px 14px rgba(18,129,244,.24);
+}
+.btn-primary:hover{background:var(--accent-fill-h)}
+.btn-ghost{background:var(--surface-2);color:var(--text);box-shadow:inset 0 0 0 1px var(--border)}
+.btn-ghost:hover{background:var(--surface-3)}
+.btn-danger-ghost{background:transparent;color:var(--text-dim);box-shadow:inset 0 0 0 1px var(--border)}
+.btn-danger-ghost:hover{color:var(--red);box-shadow:inset 0 0 0 1px rgba(239,68,68,.5);background:rgba(239,68,68,.06)}
+.icon-btn{width:36px;padding:0;background:var(--surface-2);color:var(--text-dim);box-shadow:inset 0 0 0 1px var(--border)}
+.icon-btn:hover{color:var(--text);background:var(--surface-3)}
+
+.chip{
+  appearance:none;font-family:inherit;cursor:pointer;
+  display:inline-flex;align-items:center;gap:5px;
+  height:30px;padding:0 11px;border-radius:999px;
+  font-size:11.5px;font-weight:600;
+  background:var(--surface-2);color:var(--text-dim);
+  box-shadow:inset 0 0 0 1px var(--border);
+  white-space:nowrap;transition:color .15s,background .15s,box-shadow .15s;
+}
+.chip:hover{color:var(--text);background:var(--surface-3)}
+.chip.on{color:#6DB6FF;background:var(--accent-soft);box-shadow:inset 0 0 0 1px var(--accent-line)}
+.chip-row{display:flex;flex-wrap:wrap;gap:6px}
+
+.seg{display:flex;background:var(--surface-2);border-radius:10px;padding:3px;gap:2px;box-shadow:inset 0 0 0 1px var(--border)}
+.seg button{
+  appearance:none;border:0;font-family:inherit;cursor:pointer;
+  flex:1;height:28px;border-radius:7px;
+  font-size:12px;font-weight:600;color:var(--text-dim);
+  background:transparent;transition:color .15s,background .15s;
+  white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+}
+.seg button:hover{color:var(--text)}
+.seg button.on{background:var(--surface-3);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.4)}
+
+.field{margin-top:12px}
+.field label,.lbl-sm{display:block;font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:6px;letter-spacing:.2px}
+.hint{font-size:11.5px;color:var(--text-faint);line-height:1.5;margin-top:6px}
+.hint b{color:var(--text-dim);font-weight:600}
+.divider{height:1px;background:var(--border);margin:12px 0}
+
+input[type=text],input[type=search],select{
+  width:100%;height:38px;border-radius:var(--radius-sm);
+  background:var(--surface-2);color:var(--text);
+  border:1px solid var(--border);font-family:inherit;font-size:12.5px;padding:0 12px;
+  transition:border-color .15s,box-shadow .15s;
+}
+input::placeholder{color:var(--text-faint)}
+input:focus,select:focus{border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-soft);outline:none}
+select{
+  appearance:none;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238A97AB' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 12px center;padding-right:34px;cursor:pointer;
+}
+
+/* toggles */
+.toggle-row{display:flex;align-items:flex-start;gap:10px;padding:12px 0;border-bottom:1px solid var(--border)}
+.toggle-row:last-child{border-bottom:0;padding-bottom:2px}
+.toggle-row:first-child{padding-top:2px}
+.toggle-row .txt{flex:1;min-width:0}
+.toggle-row .txt .t{display:block;font-size:12.5px;font-weight:600;color:var(--text);line-height:1.35}
+.toggle-row .txt .s{display:block;font-size:11.5px;color:var(--text-faint);line-height:1.5;margin-top:3px}
+.sw{
+  appearance:none;flex:none;width:38px;height:22px;border-radius:999px;
+  background:var(--surface-3);position:relative;cursor:pointer;
+  box-shadow:inset 0 0 0 1px var(--border);transition:background .2s;margin-top:1px;
+}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:var(--text-dim);transition:transform .2s,background .2s}
+.sw:checked{background:var(--accent-fill)}
+.sw:checked::after{transform:translateX(16px);background:#fff}
+code{font-family:ui-monospace,Consolas,monospace;font-size:10.5px;background:var(--surface-2);
+  padding:1px 5px;border-radius:4px;color:var(--text-dim);white-space:nowrap}
+
+/* result rows */
+.result{
+  display:flex;gap:10px;align-items:center;
+  background:var(--surface);border:1px solid var(--border);
+  border-radius:var(--radius);padding:9px;margin-bottom:8px;
+  transition:border-color .15s,background .15s;
+}
+.result:hover{border-color:var(--border-strong);background:#121A24}
+.thumb{
+  width:52px;height:52px;border-radius:9px;flex:none;
+  background:linear-gradient(135deg,#1B2637,#121A26);
+  display:grid;place-items:center;box-shadow:inset 0 0 0 1px rgba(255,255,255,.04);
+}
+.thumb svg{width:18px;height:18px;color:#3A4A64}
+.result .body{flex:1;min-width:0}
+.result .name{font-size:12.5px;font-weight:700;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.result .meta{display:flex;align-items:center;gap:7px;margin-top:5px;font-size:10.5px;color:var(--text-dim);font-weight:500;white-space:nowrap}
+.save,.go{
+  flex:none;border:0;cursor:pointer;border-radius:8px;
+  display:inline-flex;align-items:center;justify-content:center;transition:all .15s;
+}
+.save{width:32px;height:32px;background:transparent;color:var(--text-faint)}
+.save:hover{color:var(--amber);background:var(--amber-soft)}
+.go{width:34px;height:34px;background:var(--accent-fill);color:#fff}
+.go:hover{background:var(--accent-fill-h)}
+.save svg{width:15px;height:15px}
+.go svg{width:15px;height:15px}
+
+.badge{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:700;letter-spacing:.4px;padding:3px 8px;border-radius:6px}
+.badge-blue{background:var(--accent-soft);color:#6DB6FF}
+.badge-purple{background:rgba(139,92,246,.16);color:var(--purple)}
+.badge-amber{background:var(--amber-soft);color:var(--amber)}
+
+/* progress */
+.progress{height:5px;border-radius:3px;background:var(--surface-3);overflow:hidden;margin-top:10px}
+.progress i{display:block;height:100%;border-radius:3px;background:var(--accent);transition:width .3s ease}
+.progress i.done{background:var(--green)}
+.dl-status{display:flex;justify-content:space-between;font-size:10.5px;color:var(--text-dim);margin-top:5px;font-weight:600}
+.dl-status .ok{color:var(--green)}
+.dl-status .err{color:var(--red)}
+
+/* dots + states */
+.fdot{width:8px;height:8px;border-radius:50%;flex:none}
+.fdot.sfw{background:var(--green)}
+.fdot.pg13{background:var(--amber)}
+.fdot.r{background:var(--red)}
+.fdot.x{background:#A78BFA}
+.fdot.xxx{background:#8291A8}
+.empty{
+  border:1px dashed var(--border);border-radius:var(--radius);
+  padding:24px 18px;text-align:center;color:var(--text-dim);font-size:12px;line-height:1.6;
+}
+.empty svg{width:24px;height:24px;color:var(--text-faint);margin:0 auto 9px;display:block}
+.empty .link{color:#6DB6FF;font-weight:650;cursor:pointer;background:none;border:0;font:inherit;padding:0}
+
+/* toast */
+.toast{
+  position:absolute;left:50%;bottom:18px;
+  transform:translateX(-50%) translateY(6px);
+  background:#1B2534;color:var(--text);font-size:12px;font-weight:600;
+  padding:10px 16px;border-radius:10px;
+  box-shadow:0 8px 24px rgba(0,0,0,.5),inset 0 0 0 1px var(--border);
+  display:flex;align-items:center;gap:8px;
+  opacity:0;pointer-events:none;transition:opacity .22s,transform .22s;
+  z-index:50;white-space:nowrap;
+}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast svg{width:15px;height:15px;color:var(--green)}
+
+/* sticky save bar */
+.quickbar{
+  flex:none;display:flex;gap:8px;padding:10px 14px;
+  border-top:1px solid var(--border);
+  background:rgba(10,14,20,.94);
+}
+.quickbar .btn{flex:1;height:34px;font-size:12px;padding:0 6px}
+
+/* ============================================================
+   SPEC COLUMN
+   ============================================================ */
+.spec{width:330px;max-width:100%;padding:6px 2px}
+.spec-eyebrow{font-size:10.5px;font-weight:700;letter-spacing:1.4px;text-transform:uppercase;color:#6DB6FF;margin-bottom:8px}
+.spec h1{font-size:23px;font-weight:700;letter-spacing:-.4px;line-height:1.15}
+.spec .lede{font-size:12.5px;line-height:1.62;color:var(--text-dim);margin-top:8px}
+.spec .lede b{color:var(--text);font-weight:650}
+.spec-block{margin-top:20px}
+.spec-block h2{font-size:10.5px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--text-faint);margin-bottom:9px}
+.spec ul{list-style:none;display:flex;flex-direction:column;gap:9px}
+.spec li{font-size:12px;line-height:1.55;color:var(--text-dim);padding-left:13px;position:relative}
+.spec li::before{content:'';position:absolute;left:0;top:7px;width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.75}
+.spec li b{color:var(--text);font-weight:650}
+.swatches{display:flex;flex-wrap:wrap;gap:7px}
+.swatches span{
+  display:inline-flex;align-items:center;gap:6px;font-size:10.5px;font-weight:600;color:var(--text-dim);
+  background:var(--surface);border:1px solid var(--border);padding:4px 8px 4px 5px;border-radius:7px;
+}
+.swatches i{width:13px;height:13px;border-radius:4px;display:block}
+.type{font-size:11.5px;color:var(--text-dim);line-height:1.55;margin-top:8px}
+.type b{color:var(--text);font-weight:650}
+.small{font-size:12px;line-height:1.6;color:var(--text-dim)}
+.small b{color:var(--text)}
+
+@media (max-width:820px){ .spec{width:394px} }
+@media (prefers-reduced-motion: reduce){ *{transition:none !important;animation:none !important} }
+</style>
+</head>
+<body>
+
+<div class="panel" id="panel">
+
+  <!-- ================= HEADER ================= -->
+  <div class="header">
+    <div class="brand">
+      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+        <path d="M16.667 10a6.667 6.667 0 1 0-6.667 6.667M16.667 10h1.666M10 16.667V18.333M3.333 10h-1.666M10 3.333V1.667M12.5 10a2.5 2.5 0 1 0-5 0 2.5 2.5 0 0 0 5 0Z"
+          stroke="#1281F4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="name">CivitAI·HF <em>Downloads</em></span>
+    </div>
+    <div class="spring"></div>
+    <span class="status" id="connStatus"><span class="dot"></span>Connected</span>
+  </div>
+
+  <!-- ================= TABS ================= -->
+  <div class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab active" data-page="search" role="tab" aria-selected="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/></svg>
+      Civitai
+    </button>
+    <button class="tab" data-page="downloads" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+      Downloads
+    </button>
+    <button class="tab" data-page="bookmarks" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/></svg>
+      Saved
+    </button>
+    <button class="tab" data-page="settings" role="tab" aria-selected="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1.08-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6h.09A1.65 1.65 0 0 0 10.6 3V3a2 2 0 0 1 4 0v.09A1.65 1.65 0 0 0 16 4.6a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.4 9v.09A1.65 1.65 0 0 0 21 10.6h.09a2 2 0 0 1 0 4H21a1.65 1.65 0 0 0-1.6 1.4Z"/></svg>
+      Settings
+    </button>
+  </div>
+
+  <!-- ================= SEARCH ================= -->
+  <div class="scroll show" id="page-search">
+
+    <div class="card">
+      <div class="seg" role="tablist" aria-label="Source" style="margin-bottom:12px">
+        <button class="on">
+          <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true"><path d="M12 0l10.392 6v12L12 24 1.608 18V6L12 0z" fill="#1281F4"/><path d="M12 3.934l6.985 4.033v8.066L12 20.065l-6.985-4.032V7.967L12 3.934z" fill="#09138A"/><path d="M12 6.885l4.43 2.558v1.377h-2.386L12 9.64l-2.044 1.18v2.36L12 14.36l2.044-1.18h2.386v1.377L12 17.115l-4.43-2.558V9.443L12 6.885z" fill="#fff"/></svg>
+          Civitai
+        </button>
+        <button>
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#FF9D0B"/><circle cx="12" cy="12" r="9.2" fill="#FFD21E"/><circle cx="8.9" cy="10.4" r="1.15" fill="#3A3B45"/><circle cx="15.1" cy="10.4" r="1.15" fill="#3A3B45"/><path d="M8.5 14.2c.85 1 2 1.5 3.5 1.5s2.65-.5 3.5-1.5" fill="none" stroke="#3A3B45" stroke-width="1.3" stroke-linecap="round"/></svg>
+          Hugging Face
+        </button>
+      </div>
+
+      <label for="q" class="lbl-sm">Search models</label>
+      <div style="display:flex;gap:6px">
+        <input id="q" type="search" placeholder="e.g. pony diffusion, flux realism…">
+        <button class="btn btn-primary" style="flex:none;padding:0 14px" onclick="runSearch()">Search</button>
+      </div>
+
+      <div style="display:flex;align-items:center;gap:8px;margin:13px 0 9px">
+        <span style="height:1px;flex:1;background:var(--border)"></span>
+        <span style="font-size:9.5px;font-weight:700;letter-spacing:.8px;color:var(--text-faint)">OR PASTE</span>
+        <span style="height:1px;flex:1;background:var(--border)"></span>
+      </div>
+
+      <div style="display:flex;gap:6px">
+        <input id="pasteBox" type="text" placeholder="Model URL, version ID or SHA256…">
+        <button class="btn icon-btn" aria-label="Fetch pasted item" style="width:38px;flex:none" onclick="toast('Fetching model info…')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/></svg>
+      Filters
+    </div>
+    <div class="card">
+      <span class="lbl-sm">Content rating</span>
+      <div class="chip-row" id="nsfwChips">
+        <button class="chip on"><span class="fdot sfw"></span>SFW</button>
+        <button class="chip"><span class="fdot pg13"></span>PG-13</button>
+        <button class="chip"><span class="fdot r"></span>R</button>
+        <button class="chip"><span class="fdot x"></span>X</button>
+        <button class="chip"><span class="fdot xxx"></span>XXX</button>
+      </div>
+      <div class="hint">Only selected ratings appear. Downloading a blurred model always saves the original file.</div>
+
+      <div class="divider"></div>
+
+      <label for="sortSel" class="lbl-sm">Sort by</label>
+      <select id="sortSel">
+        <option>Highest rated</option>
+        <option>Most downloaded</option>
+        <option>Newest</option>
+        <option>Recently updated</option>
+      </select>
+    </div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z"/></svg>
+      Results
+      <span class="end">24 found</span>
+    </div>
+
+    <div id="resultsArea"></div>
+
+    <div style="display:flex;gap:8px;margin:4px 0 10px" id="pager" hidden>
+      <button class="btn btn-ghost" style="flex:1" onclick="toast('Previous page')">← Prev</button>
+      <button class="btn btn-ghost" style="flex:1" onclick="toast('Next page')">Next →</button>
+    </div>
+  </div>
+
+  <!-- ================= DOWNLOADS ================= -->
+  <div class="scroll" id="page-downloads">
+    <div class="card" style="display:flex;align-items:center;gap:12px;padding:12px 14px">
+      <div style="flex:1;min-width:0">
+        <div style="font-size:12.5px;font-weight:700" id="dlSummaryTitle">2 downloads running</div>
+        <div style="font-size:11px;color:var(--text-faint);margin-top:3px" id="dlSummarySub">6.8 GB total · 8.4 MB/s</div>
+      </div>
+      <div style="width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:#6DB6FF;flex:none">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+      </div>
+    </div>
+
+    <div class="chip-row" style="margin:12px 0 10px" id="dlSeg">
+      <button class="chip on">All</button>
+      <button class="chip">Active</button>
+      <button class="chip">Done</button>
+      <button class="chip">Failed</button>
+    </div>
+
+    <div id="dlList"></div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+      History
+    </div>
+    <div class="card" style="padding:0;overflow:hidden">
+      <div style="display:flex;align-items:center;gap:9px;padding:11px 12px;border-bottom:1px solid var(--border)">
+        <span style="flex:1;font-size:12px;font-weight:600;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Illustrious Anime Finetune</span>
+        <span class="badge badge-blue">6.4 GB</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:9px;padding:11px 12px;border-bottom:1px solid var(--border)">
+        <span style="flex:1;font-size:12px;font-weight:600;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Flux.1 Realism LoRA</span>
+        <span class="badge badge-blue">214 MB</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:9px;padding:11px 12px">
+        <span style="flex:1;font-size:12px;font-weight:600;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">SDXL VAE Fix</span>
+        <span class="badge badge-blue">335 MB</span>
+      </div>
+    </div>
+    <button class="btn btn-danger-ghost" style="width:100%;margin-top:10px" onclick="confirmClear()">Clear history</button>
+    <div class="hint" style="text-align:center">Removes the list only — model files stay on disk.</div>
+  </div>
+
+  <!-- ================= SAVED ================= -->
+  <div class="scroll" id="page-bookmarks">
+    <div class="section-title" style="margin-top:2px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/></svg>
+      Saved models
+      <span class="end" id="bmCount">2 saved</span>
+    </div>
+    <div class="chip-row" id="bmChips" style="margin-bottom:12px">
+      <button class="chip on">All</button>
+      <button class="chip">Civitai</button>
+      <button class="chip">Hugging Face</button>
+    </div>
+    <div class="empty" id="bmEmpty" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/></svg>
+      Nothing saved yet.<br>Tap the bookmark icon on any result and it lands here.
+      <div style="margin-top:12px"><button class="link" onclick="fakeSampleBookmark()">Add a sample bookmark</button></div>
+    </div>
+    <div id="bmList"></div>
+    <button class="btn btn-danger-ghost" style="width:100%;margin-top:4px" onclick="clearBookmarks()">Clear saved list</button>
+  </div>
+
+  <!-- ================= SETTINGS ================= -->
+  <div class="scroll" id="page-settings">
+
+    <div class="section-title" style="margin-top:2px">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 7h3a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-3"/><path d="M9 17H6a3 3 0 0 1-3-3v-4a3 3 0 0 1 3-3h3"/><path d="M8 12h8"/></svg>
+      API keys
+    </div>
+
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style="flex:none"><path d="M12 0l10.392 6v12L12 24 1.608 18V6L12 0z" fill="#1281F4"/><path d="M12 3.934l6.985 4.033v8.066L12 20.065l-6.985-4.032V7.967L12 3.934z" fill="#09138A"/><path d="M12 6.885l4.43 2.558v1.377h-2.386L12 9.64l-2.044 1.18v2.36L12 14.36l2.044-1.18h2.386v1.377L12 17.115l-4.43-2.558V9.443L12 6.885z" fill="#fff"/></svg>
+          <span style="font-size:13px;font-weight:700">Civitai API key</span>
+        </div>
+        <span class="badge badge-amber" id="ckBadge">not set</span>
+      </div>
+      <div class="field">
+        <label for="civKey" style="font-size:11.5px">Access token <span style="color:var(--text-faint);font-weight:500">(private / gated models)</span></label>
+        <input id="civKey" type="text" placeholder="Civitai tokens start with civitai_…">
+      </div>
+      <div class="hint">Get one at <b>civitai.com → Account → API Keys</b>.</div>
+      <div style="display:flex;gap:6px;margin-top:10px">
+        <button class="btn btn-primary" style="flex:1" onclick="saveKey('ckBadge','civKey')">Save key</button>
+        <button class="btn icon-btn" aria-label="Show or hide key" onclick="toast('Token visibility toggled')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button class="btn icon-btn" aria-label="Clear key" onclick="toast('Key cleared')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+        <div style="display:flex;align-items:center;gap:8px">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:none"><circle cx="12" cy="12" r="11" fill="#FF9D0B"/><circle cx="12" cy="12" r="9.2" fill="#FFD21E"/><circle cx="8.9" cy="10.4" r="1.15" fill="#3A3B45"/><circle cx="15.1" cy="10.4" r="1.15" fill="#3A3B45"/><path d="M8.5 14.2c.85 1 2 1.5 3.5 1.5s2.65-.5 3.5-1.5" fill="none" stroke="#3A3B45" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span style="font-size:13px;font-weight:700">Hugging Face token</span>
+        </div>
+        <span class="badge badge-amber" id="hfBadge">not set</span>
+      </div>
+      <div class="field">
+        <label for="hfKey" style="font-size:11.5px">Access token <span style="color:var(--text-faint);font-weight:500">(private / gated repos)</span></label>
+        <input id="hfKey" type="text" placeholder="HF tokens start with hf_…">
+      </div>
+      <div class="hint">Create at <b>huggingface.co → Settings → Tokens</b>.</div>
+      <div style="display:flex;gap:6px;margin-top:10px">
+        <button class="btn btn-primary" style="flex:1" onclick="saveKey('hfBadge','hfKey')">Save token</button>
+        <button class="btn icon-btn" aria-label="Show or hide token" onclick="toast('Token visibility toggled')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button class="btn icon-btn" aria-label="Clear token" onclick="toast('Token cleared')">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/></svg>
+      Preferences
+    </div>
+    <div class="card" style="padding:2px 14px">
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Save <code>.civitai.json</code> next to models</span>
+          <span class="s">Keeps creator, version and trigger words searchable offline.</span>
+        </span>
+        <input type="checkbox" class="sw" checked onchange="toast(this.checked?'Metadata saving on':'Metadata saving off')">
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Save preview images alongside models</span>
+          <span class="s">Stores the gallery cover as <code>.preview.png</code></span>
+        </span>
+        <input type="checkbox" class="sw" checked onchange="toast(this.checked?'Preview images on':'Preview images off')">
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Verify SHA256 after download</span>
+          <span class="s">Confirms the file arrived intact. Slows very large downloads slightly.</span>
+        </span>
+        <input type="checkbox" class="sw" onchange="toast(this.checked?'Hash verification on':'Hash verification off')">
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Compact grid mode</span>
+          <span class="s">Smaller cards and more columns in the model browser.</span>
+        </span>
+        <input type="checkbox" class="sw">
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Refresh ComfyUI model lists after download</span>
+          <span class="s">New files appear in dropdowns immediately instead of after a reload.</span>
+        </span>
+        <input type="checkbox" class="sw" checked onchange="toast('Node lists will refresh')">
+      </label>
+    </div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17a4 4 0 0 1-.8-7.9A5.5 5.5 0 0 1 15 6.1a4.5 4.5 0 0 1 3.8 6.4"/><path d="m8 17 4 4 4-4"/><path d="M12 12v9"/></svg>
+      Downloads
+    </div>
+    <div class="card" style="padding:2px 14px">
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Skip files that already exist</span>
+          <span class="s">Won't re-download models already in your folders.</span>
+        </span>
+        <input type="checkbox" class="sw" checked>
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Auto-retry on failure</span>
+          <span class="s">Retries up to 3× with backoff before marking failed.</span>
+        </span>
+        <input type="checkbox" class="sw" checked>
+      </label>
+      <label class="toggle-row">
+        <span class="txt">
+          <span class="t">Civitai download domain</span>
+          <span class="s">Switch to the mirror if the main domain is blocked.</span>
+        </span>
+        <select id="domainSel" style="width:118px;flex:none;height:34px;font-size:11.5px">
+          <option>civitai.com</option>
+          <option>civitai.green</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="section-title">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m13 2-3 10h5l-2 10"/></svg>
+      Quick actions
+    </div>
+    <div class="card" style="padding:8px">
+      <button class="btn btn-ghost" style="width:100%;justify-content:flex-start;height:38px;border-radius:9px" onclick="toast('Re-scanning node dropdowns…')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:#6DB6FF"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        Refresh nodes
+      </button>
+    </div>
+    <div class="card" style="padding:8px">
+      <button class="btn btn-danger-ghost" style="width:100%;justify-content:flex-start;height:38px;border-radius:9px" onclick="confirmClear()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color:var(--red)"><path d="M3 6h18"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        Clear cache…
+      </button>
+    </div>
+  </div>
+
+  <!-- sticky save bar (settings only) -->
+  <div class="quickbar" id="quickbar" hidden>
+    <button class="btn btn-primary" onclick="toast('All settings saved')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+      Save all
+    </button>
+    <button class="btn btn-ghost" onclick="testConn()">Test connection</button>
+  </div>
+
+  <div class="toast" id="toast">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>
+    <span id="toastMsg">Saved</span>
+  </div>
+</div>
+
+<aside class="spec">
+  <div class="spec-eyebrow">Redesign preview</div>
+  <h1>CivitAI · HF Downloader</h1>
+  <p class="lede">
+    Same features, restructured so the panel reads top-to-bottom:
+    <b>find → filter → pick → track</b>. Built on your existing 393×852 frame and brand assets.
+  </p>
+
+  <div class="spec-block">
+    <h2>What changed</h2>
+    <ul>
+      <li><b>One header, not two.</b> Brand and live connection status stay pinned; seven flat text tabs become four icon + label tabs that fit 393 px.</li>
+      <li><b>Search is one card.</b> Provider, query and URL/SHA paste belong together — no more three stacked blocks.</li>
+      <li><b>Real list rows.</b> Results are 52 px rows with save + download on the right; scannable where image cards were mostly empty space.</li>
+      <li><b>Every input has a label.</b> No placeholder-as-label; hints explain consequences, and key cards say what the token unlocks.</li>
+      <li><b>Settings in sections.</b> API keys → Preferences → Downloads → Quick actions, with a sticky Save bar always in reach.</li>
+      <li><b>Destructive actions look destructive.</b> Clear cache/history are red-outlined, confirmed, and never adjacent to Save.</li>
+    </ul>
+  </div>
+
+  <div class="spec-block">
+    <h2>Tokens</h2>
+    <div class="swatches">
+      <span><i style="background:#0A0E14"></i>bg #0A0E14</span>
+      <span><i style="background:#10161F"></i>surface #10161F</span>
+      <span><i style="background:#1281F4"></i>accent #1281F4</span>
+      <span><i style="background:#22C55E"></i>ok #22C55E</span>
+      <span><i style="background:#F59E0B"></i>warn #F59E0B</span>
+      <span><i style="background:#EF4444"></i>danger #EF4444</span>
+    </div>
+    <div class="type"><b>Type</b> system UI · 12.5 px body · 11 px meta · 10.5 px uppercase labels (1.2 px tracking)</div>
+    <div class="type"><b>Shape</b> 12 px cards · 8 px controls · 30–38 px hit targets</div>
+    <div class="type"><b>Contrast</b> body 16.4:1 · muted 6.1:1 · hints 5.0:1 · white on primary 5.1:1</div>
+  </div>
+
+  <div class="spec-block">
+    <h2>Try it</h2>
+    <p class="small">Switch tabs, run a search, press the blue download button to start a download, or toggle a setting — all live in this preview.</p>
+  </div>
+</aside>
+
+<script>
+const pages = ['search','downloads','bookmarks','settings'];
+
+document.querySelectorAll('.tab').forEach(tab=>{
+  tab.addEventListener('click',()=>{
+    document.querySelectorAll('.tab').forEach(t=>{t.classList.remove('active');t.setAttribute('aria-selected','false')});
+    tab.classList.add('active');
+    tab.setAttribute('aria-selected','true');
+    pages.forEach(p=>{
+      const el=document.getElementById('page-'+p);
+      const on = p===tab.dataset.page;
+      el.classList.toggle('show', on);
+      if(on) el.scrollTop=0;
+    });
+    document.getElementById('quickbar').hidden = tab.dataset.page!=='settings';
+  });
+});
+
+function segify(sel, multi){
+  const seg=document.querySelector(sel);
+  if(!seg) return;
+  seg.addEventListener('click',e=>{
+    const btn=e.target.closest('button');
+    if(!btn) return;
+    if(multi){ btn.classList.toggle('on'); return; }
+    seg.querySelectorAll('button').forEach(b=>b.classList.remove('on'));
+    btn.classList.add('on');
+  });
+}
+segify('#nsfwChips', true);
+segify('#dlSeg');
+segify('#bmChips');
+segify('.seg');
+
+let toastTimer;
+function toast(msg){
+  const t=document.getElementById('toast');
+  document.getElementById('toastMsg').textContent=msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove('show'),1900);
+}
+
+const samples=[
+  {name:'Pony Diffusion V6 XL', kind:'Checkpoint', base:'SDXL', rating:'4.9★ · 182k', tone:'blue'},
+  {name:'Flux.1 Realism LoRA',  kind:'LoRA',       base:'Flux.1 D', rating:'4.7★ · 54k', tone:'purple'},
+  {name:'Illustrious Anime Finetune', kind:'Checkpoint', base:'Illustrious', rating:'4.8★ · 96k', tone:'amber'}
+];
+
+function resultCard(m){
+  return `<article class="result">
+    <div class="thumb" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4-4L5 22"/></svg>
+    </div>
+    <div class="body">
+      <div class="name">${m.name}</div>
+      <div class="meta">
+        <span class="badge badge-${m.tone}">${m.base}</span>
+        <span>${m.rating}</span>
+      </div>
+    </div>
+    <button class="save" data-act="save" aria-label="Save ${m.name}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2Z"/></svg>
+    </button>
+    <button class="go" data-act="download" aria-label="Download ${m.name}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>
+    </button>
+  </article>`;
+}
+
+function runSearch(){
+  const area=document.getElementById('resultsArea');
+  document.querySelectorAll('.result').forEach(e=>e.remove());
+  area.innerHTML='<div class="empty" style="color:var(--text-faint)">Searching…</div>';
+  document.getElementById('pager').hidden=true;
+  setTimeout(()=>{
+    area.innerHTML=samples.map(resultCard).join('');
+    document.getElementById('pager').hidden=false;
+  },450);
+}
+
+document.addEventListener('click',e=>{
+  const card=e.target.closest('.result');
+  if(!card) return;
+  const title=card.querySelector('.name').textContent;
+  const act=e.target.closest('[data-act]');
+  if(!act) return;
+  if(act.dataset.act==='save') toast('Saved to bookmarks');
+  else fakeDownload(title);
+});
+
+/* ---------- downloads ---------- */
+const dlItems=[
+  {name:'Pony Diffusion V6 XL', pct:37, state:'active', size:'6.6 GB', speed:'8.4 MB/s'},
+  {name:'Flux.1 Shaker LoRA',  pct:0,  state:'queued', size:'214 MB', speed:''}
+];
+
+function dlCard(d,i){
+  const status = d.state==='active' ? `<span>${d.speed}</span>`
+    : d.state==='done' ? '<span class="ok">✓ Complete</span>'
+    : d.state==='failed' ? '<span class="err">Failed</span>'
+    : '<span>Queued…</span>';
+  return `<div class="card" style="padding:12px 14px">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="min-width:0">
+        <div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${d.name}</div>
+        <div style="font-size:11px;color:var(--text-faint);margin-top:3px">${d.size}</div>
+      </div>
+      <button class="btn icon-btn" style="width:30px;height:30px" aria-label="Cancel ${d.name}" data-cancel="${i}">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="progress"><i style="width:${d.pct}%" class="${d.state==='done'?'done':''}"></i></div>
+    <div class="dl-status"><span>${d.pct}%</span>${status}</div>
+  </div>`;
+}
+
+function renderDl(){
+  document.getElementById('dlList').innerHTML=dlItems.map(dlCard).join('');
+  const running=dlItems.filter(d=>d.state==='active'||d.state==='queued').length;
+  document.getElementById('dlSummaryTitle').textContent = running ? running+(running===1?' download running':' downloads running') : 'No downloads running';
+  document.getElementById('dlSummarySub').textContent = running ? '6.8 GB total · 8.4 MB/s' : 'Everything is up to date';
+}
+
+let ticker;
+function fakeDownload(name){
+  dlItems.unshift({name:name.length>30?name.slice(0,30)+'…':name,pct:0,state:'queued',size:'1.2 GB',speed:''});
+  renderDl(); toast('Added to downloads');
+  clearInterval(ticker);
+  ticker=setInterval(()=>{
+    const active=dlItems.find(d=>d.state==='active');
+    if(!active){
+      const q=dlItems.find(d=>d.state==='queued');
+      if(!q){clearInterval(ticker);return}
+      q.state='active';
+    } else {
+      active.pct=Math.min(100,active.pct+4+Math.random()*8);
+      if(active.pct>=100){active.state='done';active.speed='';}
+    }
+    renderDl();
+  },700);
+}
+
+document.getElementById('dlList').addEventListener('click',e=>{
+  const b=e.target.closest('[data-cancel]');
+  if(!b) return;
+  const i=+b.dataset.cancel;
+  if(dlItems[i] && dlItems[i].state!=='done'){
+    dlItems.splice(i,1); renderDl(); toast('Download cancelled');
+  }
+});
+
+function confirmClear(){
+  if(confirm('Clear download history? Files on disk are kept.')){
+    for(let i=dlItems.length-1;i>=0;i--) if(dlItems[i].state!=='active') dlItems.splice(i,1);
+    renderDl(); toast('History cleared');
+  }
+}
+
+/* ---------- settings ---------- */
+function saveKey(badge, input){
+  const v=document.getElementById(input).value.trim();
+  if(!v){ toast('Paste a key first'); return; }
+  const b=document.getElementById(badge);
+  b.textContent='saved'; b.className='badge badge-blue';
+  toast('Key saved to ComfyUI settings');
+}
+
+function testConn(){
+  const st=document.getElementById('connStatus');
+  st.innerHTML='<span class="dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber)"></span>Testing…';
+  st.style.color='var(--amber)'; st.style.background='rgba(245,158,11,.14)';
+  setTimeout(()=>{
+    st.innerHTML='<span class="dot"></span>Connected';
+    st.style.color=''; st.style.background='';
+    toast('API reachable · authenticated');
+  },1200);
+}
+
+/* ---------- bookmarks ---------- */
+function bmCount(){
+  const n=document.querySelectorAll('#bmList .result').length;
+  document.getElementById('bmCount').textContent = n ? n+' saved' : 'empty';
+  document.getElementById('bmEmpty').hidden = n>0;
+  document.getElementById('bmList').hidden = n===0;
+}
+function fakeSampleBookmark(){
+  document.getElementById('bmList').insertAdjacentHTML('beforeend',resultCard(samples[0]));
+  bmCount(); toast('Sample bookmark added');
+}
+function clearBookmarks(){
+  document.getElementById('bmList').innerHTML='';
+  bmCount(); toast('Saved list cleared');
+}
+document.getElementById('bmList').innerHTML=[samples[1],samples[2]].map(resultCard).join('');
+bmCount();
+
+/* first paint */
+document.getElementById('resultsArea').innerHTML=samples.map(resultCard).join('');
+document.getElementById('pager').hidden=false;
+renderDl();
+
+/* deep-link: ?tab=downloads&solo=1 */
+(function(){
+  const p=new URLSearchParams(location.search);
+  if(p.get('solo')==='1'){
+    document.querySelector('.spec').hidden=true;
+    const panel=document.getElementById('panel');
+    panel.style.height='852px';
+    document.body.style.alignItems='flex-start';
+  }
+  const tab=p.get('tab');
+  if(tab){
+    const btn=document.querySelector('.tab[data-page="'+tab+'"]');
+    if(btn) btn.click();
+  }
+  const sc=p.get('scroll');
+  if(sc){
+    const el=document.querySelector('.scroll.show');
+    if(el) el.scrollTop = sc==='bottom' ? el.scrollHeight : parseInt(sc,10)||0;
+  }
+})();
+</script>
+</body>
+</html>

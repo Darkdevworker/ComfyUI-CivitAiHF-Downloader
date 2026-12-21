@@ -10,7 +10,7 @@ import {
 
 // Bumped whenever the panel UI changes. If the browser console does not show
 // this line, ComfyUI is still serving a cached copy of this file — hard-refresh.
-var UI_BUILD = "2026-09-04.1 (bookmark cards)";
+var UI_BUILD = "2026-12-20.1 (v2 polish)";
 console.log("[CivitAiHF-Downloader] UI build " + UI_BUILD);
 
 // Convenience wrapper: rating.bandMatches() bound to a selection array
@@ -97,7 +97,7 @@ var S = {
   curTab: "civitai", civitai: { items: [], query: "", type: "", sort: "Highest Rated", nsfw: "", period: "AllTime", baseModels: [], username: "", loading: false,
     cursor: "", cursorStack: [], nextCursor: null, limit: 24, pageStarts: [0],
     page: 1, total: 0 },
-  hf: { items: [], query: "", sort: "lastModified", pipeline_tag: "", library: "", author: "",
+  hf: { items: [], query: "", sort: "downloads", pipeline_tag: "", library: "", author: "",
     page: 1, done: false },
   downloads: [], dlFilter: "all", local: { models: [], filter: "" },
   settings: { baseUrl: "civitai.com", saveMeta: true, savePrev: true, nsfwBlur: true,
@@ -274,11 +274,12 @@ const TABS = [
   // [id, label, fallbackEmoji, animationClass, iconName]
   // `iconName` indexes ICONS in js/logo.js. The vector mark wins; the emoji is
   // only what you see if that name is ever missing from the set.
+  // Bookmarks is no longer a tab: it lives on the bookmark button in the top
+  // bar, next to the grid-density and theme buttons.
   ["civitai", "Civitai", "\uD83C\uDDE8", "emoji-float", "civitai"],
-  ["hf", "HF", "\uD83E\uDD17", "emoji-bounce", "huggingface"],
+  ["hf", "Hugging Face", "\uD83E\uDD17", "emoji-bounce", "huggingface"],
   ["downloads", "Downloads", "\u2B07", "emoji-pulse", "download"],
-  ["local", "Local", "\uD83D\uDCC1", "emoji-wiggle", "local"],
-  ["bookmarks", "Bookmarks", "\u2B50", "emoji-wiggle", "bookmark"],
+  ["local", "Local Models", "\uD83D\uDCC1", "emoji-wiggle", "local"],
   ["settings", "Settings", "\u2699\uFE0F", "emoji-spin", "settings"],
 ];
 
@@ -301,12 +302,24 @@ function buildUI() {
     // and only then the emoji. Every path keeps the same wrapper span so the
     // animation class and the CSS that pauses it on idle tabs still apply.
     var emojiSpan = el("span", { class: "tab-emoji" });
-    var markSvg = svgIcon(mark, 15);
+    var markSvg = svgIcon(mark, 22);
     if (markSvg) emojiSpan.appendChild(markSvg);
-    else if (TAB_LOGOS[id]) emojiSpan.appendChild(makeLogo(14, label, id));
+    else if (TAB_LOGOS[id]) emojiSpan.appendChild(makeLogo(20, label, id));
     else emojiSpan.textContent = icon;
-    var btn = el("button", { class: "cvt-tab" + (id === "civitai" ? " active" : ""), dataset: { tab: id } },
-      emojiSpan, " ", label);
+    // Icon over label, the way the mockups draw the five tabs. Civitai uses
+    // its wordmark as the label; the rest use the plain tab name.
+    var labelEl = el("span", { class: "tab-label" });
+    var wordmark = id === "civitai" ? svgIcon("civitai-wordmark", 10) : null;
+    if (wordmark) {
+      wordmark.setAttribute("width", "50");
+      wordmark.setAttribute("height", "9");
+      labelEl.appendChild(wordmark);
+    } else {
+      labelEl.textContent = label;
+    }
+    var btn = el("button", { class: "cvt-tab" + (id === "civitai" ? " active" : ""),
+      dataset: { tab: id }, "aria-label": label, title: label },
+      emojiSpan, labelEl);
     // Only the active tab animates (UX guideline: avoid excessive motion)
     if (id === "civitai") emojiSpan.classList.add(anim);
     btn._anim = anim; btn._emoji = emojiSpan;
@@ -314,26 +327,73 @@ function buildUI() {
     tabBar.appendChild(btn);
     var pane = el("div", { class: "cvt-pane" + (id === "civitai" ? " active" : ""), id: "cvt-pane-" + id });
     panes[id] = pane;
-    root.appendChild(pane);
   });
-  root.insertBefore(tabBar, root.firstChild);
-  // Re-blur everything already on screen (cards, gallery, lightbox) when the
-  // blur setting changes. We deliberately do NOT re-render the tab: that would
-  // rebuild the Settings form you are editing and drop the current results.
-  window.__cvtReapplyBlur = function() {
-    reapplyBlur(document);
+  // Bookmarks keeps a pane but no tab: the top-bar bookmark button reveals it.
+  var bmPane = el("div", { class: "cvt-pane", id: "cvt-pane-bookmarks" });
+  panes.bookmarks = bmPane;
+
+  // ── Top bar: saved searches · bookmarks · grid density · theme ─────
+  var header = el("div", { class: "cvt-topbar" });
+
+  // Saved searches used to sit in the flow as a full-width row, which the
+  // mockups have no room for. Keep the feature, but park it behind a quiet
+  // star in the empty left side of the top bar and open it as a popover.
+  var savedBtn = el("button", { class: "cvt-iconbtn cvt-saved-toggle", type: "button",
+    title: "Saved searches", "aria-label": "Saved searches", "aria-expanded": "false" });
+  var savedIc = svgIcon("star", 22);
+  if (savedIc) savedBtn.appendChild(savedIc); else savedBtn.textContent = "\u2605";
+  savedBtn.onclick = function(e) {
+    e.stopPropagation();
+    if (typeof S._toggleSaved === "function") S._toggleSaved();
+    else _toast("Open the Civitai tab to use saved searches", "error");
   };
-  renderBrowse(panes.civitai); panes.civitai._rendered = true;
-  // Theme toggle button
-  var themeBtn = el("button", { class: "cvt-theme-toggle" });
-  // Show the icon for the theme you would switch *to*: sun while dark, moon
-  // while light. Falls back to the old emoji if the icon set is unavailable.
+  S._savedBtn = savedBtn;
+  header.appendChild(savedBtn);
+  header.appendChild(el("div", { class: "cvt-topbar-spacer" }));
+
+  var bmBtn = el("button", { class: "cvt-iconbtn cvt-bm-toggle", type: "button",
+    title: "Bookmarks", "aria-label": "Bookmarks" });
+  var bmIc = svgIcon("bookmark", 24);
+  if (bmIc) bmBtn.appendChild(bmIc); else bmBtn.textContent = "\u2B50";
+  bmBtn.onclick = function() {
+    if (S.curTab === "bookmarks") _switchTab(S._lastTab || "civitai", tabBar, panes);
+    else { S._lastTab = S.curTab; _switchTab("bookmarks", tabBar, panes); }
+  };
+  S._bmBtn = bmBtn;
+  header.appendChild(bmBtn);
+
+  var gridBtn = el("button", { class: "cvt-iconbtn cvt-grid-toggle", type: "button",
+    title: "Toggle grid density", "aria-label": "Toggle grid density" });
+  var _paintGridBtn = function() {
+    gridBtn.innerHTML = "";
+    var compact = root.classList.contains("compact");
+    var ic = svgIcon(compact ? "grid-compact" : "grid-normal", 24);
+    if (ic) gridBtn.appendChild(ic); else gridBtn.textContent = "\u25A6";
+    gridBtn.title = compact ? "Compact grid on \u2014 switch to normal" : "Normal grid \u2014 switch to compact";
+    gridBtn.setAttribute("aria-label", gridBtn.title);
+    gridBtn.setAttribute("aria-pressed", compact ? "true" : "false");
+  };
+  _paintGridBtn();
+  gridBtn.onclick = function() {
+    root.classList.toggle("compact");
+    var isCompact = root.classList.contains("compact");
+    _paintGridBtn();
+    _api("/civitai/settings", { method:"POST", body:JSON.stringify({ compact_grid: isCompact }) }).catch(function(){});
+    _toast(isCompact ? "Compact grid on" : "Normal grid", "ok");
+  };
+  S._paintGridBtn = _paintGridBtn;
+  header.appendChild(gridBtn);
+
+  // Theme toggle button. Show the icon for the theme you would switch *to*:
+  // sun while dark, moon while light.
+  var themeBtn = el("button", { class: "cvt-iconbtn cvt-theme-toggle", type: "button" });
   var _paintThemeBtn = function(isLight) {
     themeBtn.innerHTML = "";
-    var ic = svgIcon(isLight ? "theme-dark" : "theme-light", 15);
+    var ic = svgIcon(isLight ? "theme-dark" : "theme-light", 24);
     if (ic) themeBtn.appendChild(ic);
     else themeBtn.textContent = isLight ? "\uD83C\uDF19" : "\u2600\uFE0F";
     themeBtn.title = isLight ? "Switch to dark theme" : "Switch to light theme";
+    themeBtn.setAttribute("aria-label", themeBtn.title);
   };
   _paintThemeBtn(false);
   themeBtn.onclick = function() {
@@ -342,7 +402,34 @@ function buildUI() {
     _paintThemeBtn(isLight);
     _api("/civitai/settings", { method:"POST", body:JSON.stringify({ theme: isLight ? "light" : "dark" }) }).catch(function(){});
   };
-  root.appendChild(themeBtn);
+  header.appendChild(themeBtn);
+  S._themeBtn = themeBtn;
+
+  // Click-away and Escape close the saved-search popover. Both listeners are
+  // installed once and simply no-op when the popover is not open.
+  document.addEventListener("pointerdown", function(e) {
+    if (!S._savedPop || !S._savedPop.classList.contains("open")) return;
+    if (S._savedPop.contains(e.target)) return;
+    if (S._savedBtn && S._savedBtn.contains(e.target)) return;
+    if (typeof S._toggleSaved === "function") S._toggleSaved(false);
+  });
+  document.addEventListener("keydown", function(e) {
+    if (e.key !== "Escape") return;
+    if (S._savedPop && S._savedPop.classList.contains("open") &&
+        typeof S._toggleSaved === "function") S._toggleSaved(false);
+  });
+
+  root.appendChild(header);
+  root.appendChild(tabBar);
+  Object.keys(panes).forEach(function(k) { root.appendChild(panes[k]); });
+
+  // Re-blur everything already on screen (cards, gallery, lightbox) when the
+  // blur setting changes. We deliberately do NOT re-render the tab: that would
+  // rebuild the Settings form you are editing and drop the current results.
+  window.__cvtReapplyBlur = function() {
+    reapplyBlur(document);
+  };
+  renderBrowse(panes.civitai); panes.civitai._rendered = true;
 
   // Keyboard shortcuts
   root.setAttribute("tabindex", "0");
@@ -373,6 +460,7 @@ function buildUI() {
       e.preventDefault();
       root.classList.toggle("compact");
       var isCompact = root.classList.contains("compact");
+      if (typeof S._paintGridBtn === "function") S._paintGridBtn();
       _api("/civitai/settings", { method:"POST", body:JSON.stringify({ compact_grid: isCompact }) }).catch(function(){});
       _toast(isCompact ? "Compact grid on" : "Normal grid", "ok");
       return;
@@ -454,8 +542,8 @@ function buildUI() {
 
   // Load saved settings
   _api("/civitai/settings").then(function(cfg) {
-    if (cfg.theme === "light") { root.classList.add("light"); themeBtn.textContent = "\uD83C\uDF19"; }
-    if (cfg.compact_grid) root.classList.add("compact");
+    if (cfg.theme === "light") { root.classList.add("light"); _paintThemeBtn(true); }
+    if (cfg.compact_grid) { root.classList.add("compact"); _paintGridBtn(); }
     S.settings.saveMeta = cfg.save_metadata !== false;
     S.settings.savePrev = cfg.save_preview !== false;
     S.settings.verifySha = cfg.verify_sha256 !== false;
@@ -583,11 +671,10 @@ function _bookmarkCard(b, onChange) {
     src === "hf" ? "HF" : "Civitai"));
 
   // ---- remove ----
-  var rmBtn = el("button", { class: "cvt-bookmark-btn", title: "Remove bookmark",
-    style: { position: "absolute", top: "4px", right: "4px", zIndex: 3, background: "rgba(0,0,0,.5)",
-             border: "1px solid rgba(255,255,255,.18)", borderRadius: "50%", width: "22px", height: "22px",
-             color: "#e88", cursor: "pointer", fontSize: "11px", lineHeight: 1,
-             display: "flex", alignItems: "center", justifyContent: "center" } }, "\u2715");
+  var rmBtn = el("button", { class: "cvt-bookmark-btn cvt-bm-rm", type: "button",
+    title: "Remove bookmark", "aria-label": "Remove bookmark: " + name });
+  var _rmIc = svgIcon("clear-history", 14);
+  if (_rmIc) rmBtn.appendChild(_rmIc); else rmBtn.textContent = "\u2715";
   rmBtn.onclick = function(e) {
     e.stopPropagation();
     rmBtn.disabled = true;
@@ -614,11 +701,11 @@ function _bookmarkCard(b, onChange) {
   card.appendChild(rmBtn);
 
   // ---- download (Civitai can queue straight away; HF opens detail to pick a file) ----
-  var dlBtn = el("button", { class: "cvt-bookmark-btn", title: src === "hf" ? "Open repo to pick a file" : "Download",
-    style: { position: "absolute", top: "30px", right: "4px", zIndex: 3, background: "rgba(0,0,0,.5)",
-             border: "1px solid rgba(255,255,255,.18)", borderRadius: "50%", width: "22px", height: "22px",
-             color: "#8fd", cursor: "pointer", fontSize: "11px", lineHeight: 1,
-             display: "flex", alignItems: "center", justifyContent: "center" } }, "\u2B07");
+  var dlBtn = el("button", { class: "cvt-bookmark-btn cvt-bm-dl", type: "button",
+    title: src === "hf" ? "Open repo to pick a file" : "Download",
+    "aria-label": src === "hf" ? "Open repo to pick a file: " + name : "Download " + name });
+  var _bmDlIc = svgIcon("download", 14);
+  if (_bmDlIc) dlBtn.appendChild(_bmDlIc); else dlBtn.textContent = "\u2B07";
   dlBtn.onclick = function(e) { e.stopPropagation(); _downloadBookmark(b); };
   card.appendChild(dlBtn);
 
@@ -637,8 +724,8 @@ function renderBookmarks(pane) {
 
   var head = el("div", { class: "cvt-searchbar" });
   var titleRow = el("div", { class: "cvt-row", style: { alignItems: "baseline", justifyContent: "space-between" } });
-  titleRow.appendChild(el("div", { style: { fontSize: "12.5px", fontWeight: 600 } }, "\u2B50 Bookmarks"));
-  var countEl = el("div", { style: { fontSize: "10px", color: "var(--civ-text-mute)" } }, "Loading\u2026");
+  titleRow.appendChild(el("div", { style: { fontSize: "13px", fontWeight: 700 } }, "Bookmarks"));
+  var countEl = el("div", { style: { fontSize: "11px", color: "var(--civ-text-dim)" } }, "Loading\u2026");
   titleRow.appendChild(countEl);
   head.appendChild(titleRow);
 
@@ -653,11 +740,17 @@ function renderBookmarks(pane) {
   var filter = "all";
 
   [["all", "All"], ["civitai", "Civitai"], ["hf", "Hugging Face"]].forEach(function(f) {
-    var btn = el("button", { class: "cvt-btn ghost cvt-btn-xs", style: { flex: "0 0 auto", opacity: f[0] === "all" ? "1" : ".6" } }, f[1]);
+    var btn = el("button", { class: "cvt-btn ghost cvt-btn-xs cvt-bm-filter", type: "button",
+      style: { flex: "0 0 auto", opacity: f[0] === "all" ? "1" : ".6" },
+      "aria-pressed": f[0] === "all" ? "true" : "false" }, f[1]);
     btn.onclick = function() {
       filter = f[0];
-      filterRow.querySelectorAll("button").forEach(function(b) { b.style.opacity = ".6"; });
+      filterRow.querySelectorAll("button").forEach(function(b) {
+        b.style.opacity = ".6";
+        b.setAttribute("aria-pressed", "false");
+      });
       btn.style.opacity = "1";
+      btn.setAttribute("aria-pressed", "true");
       _render();
     };
     filterRow.appendChild(btn);
@@ -671,10 +764,16 @@ function renderBookmarks(pane) {
     countEl.textContent = items.length + (items.length === 1 ? " saved" : " saved") +
       " \u00B7 " + civ + " Civitai \u00B7 " + hf + " HF";
     if (!shown.length) {
-      grid.appendChild(el("div", { class: "cvt-empty", style: { gridColumn: "1/-1" } },
+      var emptyBox = el("div", { class: "cvt-empty", style: { gridColumn: "1/-1" } });
+      emptyBox.appendChild(el("div", { class: "cvt-empty-title" },
         items.length
-          ? "No " + (filter === "hf" ? "Hugging Face" : "Civitai") + " bookmarks."
-          : "No bookmarks yet. Click \u2605 on any Civitai or Hugging Face card to save it here."));
+          ? "No " + (filter === "hf" ? "Hugging Face" : "Civitai") + " bookmarks"
+          : "No bookmarks yet"));
+      emptyBox.appendChild(el("div", { class: "cvt-empty-text" },
+        items.length
+          ? "Switch the filter above to see your other saved models."
+          : "Use the bookmark button on any Civitai or Hugging Face card to save it here."));
+      grid.appendChild(emptyBox);
       return;
     }
     var frag = document.createDocumentFragment();
@@ -698,6 +797,15 @@ function renderBookmarks(pane) {
 
 function _switchTab(id, tabBar, panes) {
   S.curTab = id;
+  if (id !== "bookmarks") S._lastTab = id;
+  if (S._savedPop && S._savedPop.classList.contains("open") &&
+      typeof S._toggleSaved === "function") S._toggleSaved(false);
+  if (S._bmBtn) {
+    S._bmBtn.classList.toggle("active", id === "bookmarks");
+    S._bmBtn.title = id === "bookmarks" ? "Back to browse" : "Bookmarks";
+    S._bmBtn.setAttribute("aria-label", S._bmBtn.title);
+    S._bmBtn.setAttribute("aria-pressed", id === "bookmarks" ? "true" : "false");
+  }
   tabBar.querySelectorAll(".cvt-tab").forEach(function(b) {
     var isActive = b.dataset.tab === id;
     b.classList.toggle("active", isActive);
@@ -744,7 +852,7 @@ function buildBaseModelMultiSelect(selected, onChange) {
   var wrap = el("div", { class: "cvt-bm" }, btn);
 
   function _paint() {
-    btn.textContent = !picked.length ? "Base model"
+    btn.textContent = !picked.length ? "Base Model"
       : picked.length === 1 ? picked[0]
       : picked[0] + " +" + (picked.length - 1);
     btn.classList.toggle("active", picked.length > 0);
@@ -855,42 +963,61 @@ function renderBrowse(pane) {
   var sb = el("div", { class: "cvt-searchbar" });
 
   // ---- Manual entry row (lookup by ID / URL / hash) ----
-  var lookupIn = el("input", { type: "text", placeholder: "URL / ID / SHA256 / AIR\u2026", style: { flex:"1", fontFamily:"monospace", fontSize:"11px", background:"#1c1410", borderColor:"#5a3a2a" } });
-  var lookupBtn = el("button", { class: "cvt-btn", style: { flex:"0 0 auto" }, title: "Look up this URL / ID / hash" });
-  var _lookupIc = svgIcon("direct-search", 14);
+  var lookupIn = el("input", { class: "cvt-lookup-input", type: "text",
+    placeholder: "Paste URL, ID or hash\u2026", autocomplete: "off",
+    "aria-label": "Civitai URL, model ID or SHA-256 hash" });
+  var lookupBtn = el("button", { class: "cvt-lookup-btn", type: "button",
+    title: "Look up this URL / ID / hash", "aria-label": "Look up this URL, ID or hash" });
+  var _lookupIc = svgIcon("direct-search", 18);
   if (_lookupIc) lookupBtn.appendChild(_lookupIc); else lookupBtn.textContent = "\uD83C\uDFAF";
-  var lookupRow = el("div", { class: "cvt-row", style: { marginBottom:"6px" } });
+  lookupBtn.appendChild(el("span", {}, "Look up"));
+  var lookupRow = el("div", { class: "cvt-row cvt-lookup-row" });
   lookupRow.appendChild(lookupIn); lookupRow.appendChild(lookupBtn);
   sb.appendChild(lookupRow);
 
   lookupBtn.onclick = function() { _lookupCivitai(lookupIn.value, lookupIn); };
   lookupIn.onkeydown = function(e) { if (e.key === "Enter") lookupBtn.click(); };
 
-  // ---- Search row 1 ----
-  var row1 = el("div", { class: "cvt-row" });
-  var qIn = el("input", { type: "text", placeholder: "Search Civitai\u2026", id: "cvt-q", style: { flex:1 } });
-  var sortSel = el("select", { id: "cvt-sort", class: "cvt-select-sm", title: "Sort by" });
+  // ---- Search row 1: query + sort ----
+  var row1 = el("div", { class: "cvt-row cvt-search-row" });
+  var qIn = el("input", { type: "text", placeholder: "Search Civitai models", id: "cvt-q",
+    "aria-label": "Search Civitai models" });
+  var sortSel = el("select", { id: "cvt-sort", class: "cvt-select-sm", title: "Sort by",
+    "aria-label": "Sort results by" });
   CIVITAI_SORTS.forEach(function(s) { sortSel.appendChild(el("option", { value: s }, s)); });
   row1.appendChild(qIn); row1.appendChild(sortSel); sb.appendChild(row1);
 
-  // ---- Search row 2 ----
-  var row2 = el("div", { class: "cvt-row", style: { flexWrap:"wrap", gap:"4px", alignItems:"center" } });
-  var typeSel = el("select", { id: "cvt-type", class: "cvt-select-sm", title: "Type" });
-  CIVITAI_TYPES.forEach(function(t) { typeSel.appendChild(el("option", { value: t }, t || "All types")); });
-  var periodSel = el("select", { id: "cvt-period", class: "cvt-select-sm", title: "Period" });
-  CIVITAI_PERIODS.forEach(function(p) { periodSel.appendChild(el("option", { value: p }, p)); });
+  // ---- Search row 2: type / period / creator / Search ----
+  var row2 = el("div", { class: "cvt-row cvt-filter-controls" });
+  var typeSel = el("select", { id: "cvt-type", class: "cvt-select-sm", title: "Type",
+    "aria-label": "Model type" });
+  CIVITAI_TYPES.forEach(function(t) {
+    var label = t
+      ? (t === "LORA" ? "LoRA" : t === "TextualInversion" ? "Embeddings" : t)
+      : "All types";
+    typeSel.appendChild(el("option", { value: t }, label));
+  });
+  var periodSel = el("select", { id: "cvt-period", class: "cvt-select-sm", title: "Period",
+    "aria-label": "Time period" });
+  var PERIOD_LABELS = { AllTime: "All Time", Year: "Past Year", Month: "Past Month", Week: "Past Week", Day: "Past Day" };
+  CIVITAI_PERIODS.forEach(function(p) {
+    periodSel.appendChild(el("option", { value: p }, PERIOD_LABELS[p] || p));
+  });
   var userIn = el("input", { type: "text", id: "cvt-creator", placeholder: "Creator\u2026",
     autocomplete: "off",
-    title: "Only show models by this Civitai user \u2014 or click a creator name on any card",
-    style: { flex: "1 1 84px", minWidth: "76px", maxWidth: "140px" } });
+    "aria-label": "Filter by Civitai creator",
+    title: "Only show models by this Civitai user \u2014 or click a creator name on any card" });
   userIn.value = S.civitai.username || "";
   userIn.onkeydown = function(e) { if (e.key === "Enter") { _resetAndSearch(); } };
   var baseCtl = buildBaseModelMultiSelect(S.civitai.baseModels || [], function() {
     S.civitai.baseModels = baseCtl._getVal();
   });
-  var goBtn = el("button", { class: "cvt-btn", style: { flex:"0 0 auto" } }, el("span", { class: "emoji-btn emoji-float" }, "\uD83D\uDD0D"), " Search");
+  var goBtn = el("button", { class: "cvt-search-btn", type: "button" });
+  var _goIc = svgIcon("search", 20);
+  if (_goIc) goBtn.appendChild(_goIc);
+  goBtn.appendChild(el("span", {}, "Search"));
   row2.appendChild(typeSel); row2.appendChild(periodSel);
-  row2.appendChild(userIn); row2.appendChild(baseCtl); row2.appendChild(goBtn);
+  row2.appendChild(userIn); row2.appendChild(goBtn);
   sb.appendChild(row2);
   // Cards and the detail modal call this to filter by their creator.
   _creatorFilterHook = function(name) {
@@ -899,17 +1026,18 @@ function renderBrowse(pane) {
     _resetAndSearch();
     _scrollResultsTop();
   };
-  // ---- Content band row (PG · PG-13 · R · X · XXX) ----
+  // ---- Content band row (PG · PG-13 · R · X · XXX) + Base Model ----
   // Ticking a band only records the choice. Nothing searches until the
   // Search button is pressed, so ticking several bands costs one request.
-  // The row takes the search bar's full width: it used to share a line with
-  // a label and a hint about the Search button, which squeezed the five
-  // bands into whatever space was left over.
   var ratingRow = buildBandCheckboxes(S.civitai.nsfw || "", function() {
     S.civitai.nsfw = ratingRow._getVal();
   });
-  ratingRow.style.marginTop = "2px";
-  sb.appendChild(ratingRow);
+  // The five bands share the line with the Base Model picker, matching the
+  // mockup: filters on the left, model-family dropdown pinned to the right.
+  var filterRow = el("div", { class: "cvt-filter-row" });
+  filterRow.appendChild(ratingRow);
+  filterRow.appendChild(baseCtl);
+  sb.appendChild(filterRow);
 
   // ---- Active filters, as removable chips ----
   // Five controls can narrow a search and none of them said so once you
@@ -967,10 +1095,11 @@ function renderBrowse(pane) {
   // A good search is a lot of clicks to rebuild. This keeps the ones worth
   // keeping; the definition is stored server-side so it survives a reload.
   var savedRow = el("div", { class: "cvt-saved-row" });
-  var savedSel = el("select", { title: "Saved searches" });
+  var savedSel = el("select", { title: "Saved searches", "aria-label": "Saved searches" });
   var nameIn = el("input", { type: "text", placeholder: "Name this search\u2026",
-    style: { display: "none" } });
-  var delSavedBtn = el("button", { class: "cvt-btn ghost", title: "Delete the selected search" }, "\u00D7");
+    "aria-label": "Name for this saved search", style: { display: "none" } });
+  var delSavedBtn = el("button", { class: "cvt-btn ghost cvt-saved-del",
+    title: "Delete the selected search", "aria-label": "Delete the selected search" }, "\u00D7");
 
   function _currentSearchDef() {
     return {
@@ -1030,7 +1159,10 @@ function renderBrowse(pane) {
     if (!nm) return;
     var found = (S.settings.savedSearches || []).filter(function(s2) { return s2.name === nm; })[0];
     delSavedBtn.title = "Delete \u201C" + nm + "\u201D";
-    if (found) _applySearchDef(found.def || found);
+    if (found) {
+      _applySearchDef(found.def || found);
+      if (typeof S._toggleSaved === "function") S._toggleSaved(false);
+    }
   };
   delSavedBtn.onclick = function() {
     var nm = savedSel.value;
@@ -1044,7 +1176,7 @@ function renderBrowse(pane) {
       _toast("Removed: " + nm, "ok");
     }).catch(function(e) { _toast("Remove failed: " + e.message, "error"); });
   };
-  var saveSearchBtn = el("button", { class: "cvt-btn ghost", title: "Save the current search" }, "\u2605 Save");
+  var saveSearchBtn = el("button", { class: "cvt-btn ghost cvt-saved-save", title: "Save the current search" }, "\u2605 Save");
   saveSearchBtn.onclick = function() {
     if (nameIn.style.display === "none") {
       nameIn.style.display = "";
@@ -1066,23 +1198,101 @@ function renderBrowse(pane) {
   savedRow.appendChild(nameIn);
   savedRow.appendChild(savedSel);
   savedRow.appendChild(delSavedBtn);
-  sb.appendChild(savedRow);
   _renderSaved();
 
   pane.appendChild(sb);
 
+  // A popover anchored under the top bar: the mockups have no room for a
+  // persistent saved-search row, but the feature is still one click away.
+  var rootEl = pane.closest(".cvt-root") || pane.parentElement || document.body;
+  var oldPop = rootEl.querySelector(".cvt-saved-pop");
+  if (oldPop) oldPop.remove();
+  var savedPop = el("div", { class: "cvt-saved-pop", role: "dialog", "aria-label": "Saved searches" });
+  savedPop.appendChild(el("div", { class: "cvt-saved-title" }, "Saved Searches"));
+  savedPop.appendChild(savedRow);
+  rootEl.appendChild(savedPop);
+  S._savedPop = savedPop;
+  S._toggleSaved = function(force) {
+    var open = (force == null) ? !savedPop.classList.contains("open") : !!force;
+    savedPop.classList.toggle("open", open);
+    if (S._savedBtn) {
+      S._savedBtn.classList.toggle("active", open);
+      S._savedBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    if (open) {
+      nameIn.value = "";
+      nameIn.style.display = "none";
+    }
+  };
+
   var grid = el("div", { class: "cvt-grid", id: "cvt-grid" });
-  var empty = el("div", { class: "cvt-empty" }, "\u2728  Type a query and hit Search, or just press Search for the top models.");
+  var empty = el("div", { class: "cvt-empty cvt-empty-hero" });
+  function _setEmpty(kind) {
+    empty.innerHTML = "";
+    if (kind === "no-results") {
+      empty.appendChild(el("div", { class: "cvt-empty-title" }, "No models match these filters"));
+      empty.appendChild(el("div", { class: "cvt-empty-text" },
+        "Try a different query, or clear the filters and search again."));
+      var resetBtn = el("button", { class: "cvt-empty-cta", type: "button" }, "Reset filters");
+      resetBtn.onclick = function() {
+        qIn.value = ""; typeSel.value = ""; periodSel.value = "AllTime"; userIn.value = "";
+        if (baseCtl._setVal) baseCtl._setVal([]);
+        if (ratingRow._setVal) ratingRow._setVal("");
+        S.civitai.nsfw = "";
+        _renderChips();
+        _resetAndSearch();
+      };
+      empty.appendChild(el("div", { class: "cvt-empty-actions" }, resetBtn));
+      return;
+    }
+    empty.appendChild(el("div", { class: "cvt-empty-title" }, "Find models on Civitai"));
+    empty.appendChild(el("div", { class: "cvt-empty-text" },
+      "Search by name, or press Search to see the top models right now."));
+    var actions = el("div", { class: "cvt-empty-actions" });
+    var topBtn = el("button", { class: "cvt-empty-cta", type: "button" }, "Show top models");
+    topBtn.onclick = function() { _resetAndSearch(); };
+    actions.appendChild(topBtn);
+    [["Checkpoints", "Checkpoint"], ["LoRAs", "LORA"], ["Embeddings", "TextualInversion"]].forEach(function(pair) {
+      var quick = el("button", { class: "cvt-empty-chip", type: "button" }, pair[0]);
+      quick.onclick = function() { typeSel.value = pair[1]; _resetAndSearch(); };
+      actions.appendChild(quick);
+    });
+    empty.appendChild(actions);
+  }
+  _setEmpty("initial");
+
+  function _makePager() {
+    var p = el("div", { class: "cvt-pager" });
+    var prev = el("button", { class: "cvt-pagebtn", type: "button",
+      title: "Previous page", "aria-label": "Previous page" });
+    var pIc = svgIcon("chevron-left", 18); if (pIc) prev.appendChild(pIc);
+    prev.appendChild(el("span", {}, "Prev"));
+    var info = el("span", { class: "cvt-pagenum" }, "1");
+    var next = el("button", { class: "cvt-pagebtn", type: "button",
+      title: "Next page", "aria-label": "Next page" });
+    next.appendChild(el("span", {}, "Next"));
+    var nIc = svgIcon("chevron-right", 18); if (nIc) next.appendChild(nIc);
+    p.appendChild(prev); p.appendChild(info); p.appendChild(next);
+    return { el: p, prev: prev, info: info, next: next };
+  }
+
+  var pagerTop = _makePager();
+  pagerTop.el.classList.add("cvt-pager-top");
+  var metaEl = el("div", { class: "cvt-results-meta", "aria-live": "polite" });
+  var pager = _makePager();
+  pager.el.classList.add("cvt-pager-bottom");
+  pane.appendChild(sb);
+  pane.appendChild(metaEl);
+  pane.appendChild(pagerTop.el);
   pane.appendChild(grid);
   pane.appendChild(empty);
-  var pager = el("div", { class: "cvt-pager" });
-  var prevBtn = el("button", { class: "cvt-btn ghost" }, "\u2190 Prev");
-  var pageInfo = el("span", { class: "page-info" }, "");
-  var nextBtn = el("button", { class: "cvt-btn ghost" }, "Next \u2192");
-  pager.appendChild(prevBtn); pager.appendChild(pageInfo); pager.appendChild(nextBtn);
-  pane.appendChild(pager);
-  prevBtn.onclick = function() { _goPage(-1); };
-  nextBtn.onclick = function() { _goPage(1); };
+  pane.appendChild(pager.el);
+  var prevBtn = pager.prev, pageInfo = pager.info, nextBtn = pager.next;
+  [pagerTop, pager].forEach(function(pg) {
+    pg.prev.onclick = function() { _goPage(-1); };
+    pg.next.onclick = function() { _goPage(1); };
+  });
+  _updatePager();
 
   function _scrollResultsTop() {
     var box = (pane.scrollHeight > pane.clientHeight) ? pane : (pane.parentElement || pane);
@@ -1123,7 +1333,13 @@ function renderBrowse(pane) {
   }
 
   function _updatePager() {
-    pager.style.display = "";
+    // Both pagers only appear once there are cards to page through; the
+    // search bar and empty state still read as a search page without them.
+    var pageNow = S.civitai.page || 1;
+    var countNow = S.civitai.items.length;
+    var canPage = countNow > 0 && (S.civitai.cursorStack.length > 0 || !!S.civitai.nextCursor);
+    pager.el.style.display = canPage ? "" : "none";
+    pagerTop.el.style.display = canPage ? "" : "none";
     var page = S.civitai.page || 1;
     var count = S.civitai.items.length;
     var bits = ["Page " + page];
@@ -1136,9 +1352,19 @@ function renderBrowse(pane) {
       // entirely, so the total here is the safe-for-work count.
       if (!needsNsfwQuery(parseBandSelection(S.civitai.nsfw))) bits.push("adult hidden");
     }
-    pageInfo.textContent = bits.join(" \u00B7 ");
-    prevBtn.disabled = !S.civitai.cursorStack.length;
-    nextBtn.disabled = !S.civitai.nextCursor;
+    var detail = bits.join(" \u00B7 ");
+    [pagerTop, pager].forEach(function(pg) {
+      pg.info.textContent = String(page);
+      pg.info.title = detail;
+      pg.info.setAttribute("aria-label", detail);
+      // The mockups only draw the page box when there are results.
+      pg.info.style.visibility = count ? "" : "hidden";
+      pg.prev.disabled = !S.civitai.cursorStack.length;
+      pg.next.disabled = !S.civitai.nextCursor;
+    });
+    // The count and range used to live only in a tooltip; show them.
+    metaEl.textContent = count ? detail : "";
+    metaEl.style.display = count ? "" : "none";
   }
 
   function _lastParams() {
@@ -1197,8 +1423,8 @@ function renderBrowse(pane) {
       if (meta.totalItems) S.civitai.total = meta.totalItems;
       S.civitai.nextCursor = meta.nextCursor || null;
       if (!S.civitai.items.length) {
-        empty.style.display = "block";
-        empty.innerHTML = "\uD83D\uDD0E  No models match. Try a different query.";
+        _setEmpty("no-results");
+        empty.style.display = "";
       } else {
         empty.style.display = "none";
       }
@@ -1211,7 +1437,9 @@ function renderBrowse(pane) {
 
   function _showSearchError(e, attempt, sb, grid, empty, pager) {
     grid.innerHTML = "";
-    pager.style.display = "none";
+    pager.el.style.display = "none";
+    pagerTop.el.style.display = "none";
+    metaEl.style.display = "none";
     var isTransient = !!e.transient;
     var code = e.status || 0;
     var heading = isTransient
@@ -1351,6 +1579,27 @@ function _quickDownload(m, version, file) {
   });
 }
 
+/** Human label for Civitai's enum-ish type strings, as shown on the card chip. */
+function _typeLabel(type) {
+  if (!type) return "Model";
+  var map = {
+    LORA: "Lora", LoCon: "LoCon", DoRA: "DoRA",
+    TextualInversion: "Embeddings", Hypernetwork: "Hypernet",
+    Controlnet: "ControlNet", AestheticGradient: "Aesthetic",
+    MotionModule: "Motion", Upscaler: "Upscaler",
+  };
+  return map[type] || type;
+}
+
+/** Coloured dot for the content band, matching the mockup's card footer. */
+function _bandDot(bandId) {
+  var band = CONTENT_BANDS.filter(function(b) { return b.id === bandId; })[0];
+  var color = (band && band.color) || "#39d353";
+  var label = band ? band.id + " \u2014 " + band.label : "Unrated";
+  return el("span", { class: "cvt-band-dot", role: "img", "aria-label": label, title: label,
+    style: { background: color, color: color } });
+}
+
 function _card(m) {
   var imgs = m.images || (m.modelVersions && m.modelVersions[0] && m.modelVersions[0].images) || [];
   var firstImg = imgs[0];
@@ -1368,8 +1617,8 @@ function _card(m) {
   var primary = vFiles.filter(function (f) { return f && f.primary; })[0] || vFiles[0] || null;
   var dlUrl = (primary && primary.downloadUrl) || (version && version.downloadUrl) || "";
   var actions = el("div", { class: "cvt-card-actions" });
-  var bookmarkBtn = el("button", { class: "cvt-card-act", type: "button",
-    title: "Bookmark this model" },
+  var bookmarkBtn = el("button", { class: "cvt-card-act cvt-act-bm", type: "button",
+    title: "Bookmark this model", "aria-label": "Bookmark " + (m.name || "this model") },
     el("img", { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAsTAAALEwEAmpwYAAABpUlEQVR4nO2ZvUoDQRSFv2ASBQmCjYUPIIiFYAKiYmmbN7DxAXwFX0GxshTUNIqIYGdnaSGijdj405kuKmKSkZUJjIOZrLszGyT3gwv7c+ecOcvMFrsgCMJAsgTUgGegCaiE1QSegANgMYuJ54HtFBPuVVvaIxghJ6+MEMGWjWl0DMwBxRSaRaAMnBi6bWCBANQMk8jQN0eG/l4A/e8N2zGInrxvyob+YwD9H2+bNMumG0Xr7eQdc/2HQoX0kAAxUBLAgQSIgZIADiRADJQEcCABYqAkgAMJEAMlARxIgBgoCeBRfAW40RUd/5sABWADaFnfejaBYU8eiYgjPgVcWr1mXQMzKT0S00t8DWhYfae6zGsN3ZvEIxXdxMeAfev+O7AO5HTPKvBq9RwC4/0OMA/cW/dugdlfxk8DV1bvA7DcjwB5vVHtfwO7wKhDY0Rv5rYxpqWvFbIMcGGdvwDVP2hV9Rjl0AwawKxzYDKB3gRw5tD1jm3wqZfRUArNnN7sH1kEeDPE74CKR+2K1uzoR17eiZ52HdgBSgH0S1q7rr0EQRgEvgCZsWa8d9MqpQAAAABJRU5ErkJggg==",
       style: { width: "15px", height: "15px", display: "block" } }));
   bookmarkBtn.onclick = function(e) {
@@ -1385,14 +1634,21 @@ function _card(m) {
       else _toast((r.message || "Already bookmarked"), "ok");
     }).catch(function(err) { _toast("Bookmark failed: " + err.message, "error"); });
   };
+  // Vector bookmark mark, matching the top-bar and mockup line icons.
+  bookmarkBtn.innerHTML = "";
+  var _bmIc = svgIcon("bookmark", 16);
+  if (_bmIc) bookmarkBtn.appendChild(_bmIc); else bookmarkBtn.textContent = "\u2605";
   actions.appendChild(bookmarkBtn);
 
   var dlLevel = ((m.dl_status || {}).level) || "green";
-  var dlBtn = el("button", { class: "cvt-card-act", type: "button",
-    title: dlUrl ? "Download the latest version's primary file"
-                 : ((m.dl_status || {}).reason || "This model has no downloadable file"),
-    style: dlUrl ? {} : { opacity: ".4", cursor: "not-allowed" } },
-    dlUrl ? "\u2193" : (dlLevel === "yellow" ? "\uD83D\uDD12" : "\u26D4"));
+  var dlTitle = dlUrl ? "Download the latest version's primary file"
+                 : ((m.dl_status || {}).reason || "This model has no downloadable file");
+  var dlBtn = el("button", { class: "cvt-card-act cvt-act-dl", type: "button",
+    title: dlTitle, "aria-label": dlUrl ? ("Download " + (m.name || "this model")) : dlTitle,
+    style: dlUrl ? {} : { opacity: ".55", cursor: "not-allowed" } });
+  var _dlIc = svgIcon(dlUrl ? "download" : (dlLevel === "yellow" ? "lock" : "clear-history"), 16);
+  if (_dlIc) dlBtn.appendChild(_dlIc);
+  else dlBtn.textContent = dlUrl ? "\u2193" : (dlLevel === "yellow" ? "\uD83D\uDD12" : "\u26D4");
   dlBtn.onclick = function(e) {
     e.stopPropagation();
     if (!dlUrl || !version) {
@@ -1405,23 +1661,27 @@ function _card(m) {
   };
   actions.appendChild(dlBtn);
   card.appendChild(actions);
-  // Content-band badge (PG / PG-13 / R / X / XXX) with the official band colour
-  card.appendChild(makeBandBadge(modelBand));
+  var thumbWrap = el("div", { class: "cvt-thumb-wrap" });
   var thumb = el("div", { class: "thumb", style: { aspectRatio: "3/4", background: "linear-gradient(135deg,#1a1a1a,#0f0f0f)" } });
   if (imgUrl) {
     var img = el("img", { src: _imgUrl(imgUrl, "card"), loading: "lazy", decoding: "async",
-      style: { width:"100%", height:"100%", objectFit:"cover", display:"block" }, onerror: function() { this.outerHTML = '<div style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:24px;opacity:.3">\uD83D\uDDBC</div>'; } });
+      alt: m.name || "",
+      style: { width:"100%", height:"100%", objectFit:"cover", display:"block" }, onerror: function() { this.style.display = "none"; } });
     thumb.appendChild(img);
   }
   applyBlur(thumb, thumbBand);
-  card.appendChild(thumb);
+  thumbWrap.appendChild(thumb);
+  thumbWrap.appendChild(el("span", { class: "cvt-type-badge" }, _typeLabel(m.type)));
+  card.appendChild(thumbWrap);
+  var baseModel = (version && version.baseModel) || "";
+  var rating = m.stats && m.stats.rating;
   card.appendChild(el("div", { class: "body" },
     el("div", { class: "title" }, m.name || "Untitled"),
-    el("div", { class: "meta" },
+    baseModel ? el("div", { class: "cvt-base" }, baseModel) : null,
+    el("div", { class: "cvt-card-foot" },
+      _bandDot(modelBand),
       _creatorSpan((m.creator && m.creator.username) || ""),
-      el("span", {}, m.type || "?"),
-      _dlDot(m),
-      makeBandBadge(modelBand))));
+      rating ? el("span", { class: "cvt-rating" }, Number(rating).toFixed(1) + "\u2605") : null)));
   card.onclick = function() { openDetail(m); };
   return card;
 }
@@ -2221,14 +2481,23 @@ function _hfCard(m) {
           });
         }
         var card = el("div", { class: "cvt-card" });
-        card.appendChild(el("div", { class: "thumb", style: { display:"flex",alignItems:"center",justifyContent:"center",background:"linear-gradient(135deg,#3a2a5a,#1e3a5a)",color:"#fff",fontSize:"28px",fontWeight:700 } }, ini));
+        var thumbWrap = el("div", { class: "cvt-thumb-wrap" });
+        thumbWrap.appendChild(el("div", { class: "thumb cvt-hf-thumb",
+          style: { display:"flex", alignItems:"center", justifyContent:"center" } }, ini));
+        thumbWrap.appendChild(el("span", { class: "cvt-type-badge" }, m.pipeline_tag || "Model"));
+        card.appendChild(thumbWrap);
+        var metaBits = [];
+        metaBits.push(el("span", {}, _fmtNum(m.downloads || 0) + " downloads"));
+        metaBits.push(el("span", {}, _fmtNum(m.likes || 0) + " likes"));
+        if (totalSize) metaBits.push(el("span", {}, _fmtBytes(totalSize)));
         card.appendChild(el("div", { class: "body" },
-          el("div", { class: "title", style: { color:"#ff8c42" } }, rep),
-          el("div", { class: "meta" },
-            el("span", {}, "\u2B07 " + _fmtNum(m.downloads || 0)),
-            el("span", {}, "\u2764 " + _fmtNum(m.likes || 0)),
-            totalSize ? el("span", { style: { color:"var(--civ-text-mute)" } }, _fmtBytes(totalSize)) : null)));
-        var bookmarkBtn = el("button", { class: "cvt-bookmark-btn", title: "Bookmark this model", style: { position:"absolute", top:"4px", right:"4px", zIndex:2, background:"rgba(0,0,0,.5)", border:"none", borderRadius:"50%", width:"28px", height:"28px", color:"#ff8c42", cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", lineHeight:1 } }, el("img", { src: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAsTAAALEwEAmpwYAAABpUlEQVR4nO2ZvUoDQRSFv2ASBQmCjYUPIIiFYAKiYmmbN7DxAXwFX0GxshTUNIqIYGdnaSGijdj405kuKmKSkZUJjIOZrLszGyT3gwv7c+ecOcvMFrsgCMJAsgTUgGegCaiE1QSegANgMYuJ54HtFBPuVVvaIxghJ6+MEMGWjWl0DMwBxRSaRaAMnBi6bWCBANQMk8jQN0eG/l4A/e8N2zGInrxvyob+YwD9H2+bNMumG0Xr7eQdc/2HQoX0kAAxUBLAgQSIgZIADiRADJQEcCABYqAkgAMJEAMlARxIgBgoCeBRfAW40RUd/5sABWADaFnfejaBYU8eiYgjPgVcWr1mXQMzKT0S00t8DWhYfae6zGsN3ZvEIxXdxMeAfev+O7AO5HTPKvBq9RwC4/0OMA/cW/dugdlfxk8DV1bvA7DcjwB5vVHtfwO7wKhDY0Rv5rYxpqWvFbIMcGGdvwDVP2hV9Rjl0AwawKxzYDKB3gRw5tD1jm3wqZfRUArNnN7sH1kEeDPE74CKR+2K1uzoR17eiZ52HdgBSgH0S1q7rr0EQRgEvgCZsWa8d9MqpQAAAABJRU5ErkJggg==", style: { width:"16px", height:"16px", display:"block" } }));
+          el("div", { class: "title" }, rep),
+          el("div", { class: "meta cvt-hf-meta" }, metaBits)));
+        var actions = el("div", { class: "cvt-card-actions" });
+        var bookmarkBtn = el("button", { class: "cvt-card-act cvt-act-bm", type: "button",
+          title: "Bookmark this model", "aria-label": "Bookmark " + rep });
+        var _hfBmIc = svgIcon("bookmark", 16);
+        if (_hfBmIc) bookmarkBtn.appendChild(_hfBmIc); else bookmarkBtn.textContent = "\u2605";
         bookmarkBtn.onclick = function(e) {
           e.stopPropagation();
           var payload = {
@@ -2241,7 +2510,8 @@ function _hfCard(m) {
             else _toast((r.message || "Already bookmarked"), "ok");
           }).catch(function(err) { _toast("Bookmark failed: " + err.message, "error"); });
         };
-        card.appendChild(bookmarkBtn);
+        actions.appendChild(bookmarkBtn);
+        card.appendChild(actions);
     card.onclick = function() { _hfDetail(rep); };
     return card;
 }
@@ -2251,9 +2521,15 @@ function renderHF(pane) {
   var sb = el("div", { class: "cvt-searchbar" });
 
   // ---- Manual entry row (repo URL / ID) ----
-  var directIn = el("input", { type: "text", placeholder: "user/repo / URL\u2026", style: { flex:"1", fontFamily:"monospace", fontSize:"11px", background:"#1c1410", borderColor:"#5a3a2a" } });
-  var directBtn = el("button", { class: "cvt-btn", style: { flex:"0 0 auto" } }, "\uD83C\uDFAF");
-  var directRow = el("div", { class: "cvt-row", style: { marginBottom:"6px" } });
+  var directIn = el("input", { class: "cvt-lookup-input cvt-lookup-hf", type: "text",
+    placeholder: "Paste a Hugging Face URL or user/repo\u2026", autocomplete: "off",
+    "aria-label": "Hugging Face repo URL or user/repo" });
+  var directBtn = el("button", { class: "cvt-lookup-btn", type: "button",
+    title: "Look up this repo", "aria-label": "Look up this Hugging Face repo" });
+  var _hfIc = svgIcon("direct-search", 18);
+  if (_hfIc) directBtn.appendChild(_hfIc); else directBtn.textContent = "\uD83C\uDFAF";
+  directBtn.appendChild(el("span", {}, "Look up"));
+  var directRow = el("div", { class: "cvt-row cvt-lookup-row" });
   directRow.appendChild(directIn); directRow.appendChild(directBtn);
   sb.appendChild(directRow);
 
@@ -2261,34 +2537,89 @@ function renderHF(pane) {
   directIn.onkeydown = function(e) { if (e.key === "Enter") directBtn.click(); };
 
   // ---- Search ----
-  var row1 = el("div", { class: "cvt-row" });
-  var qIn = el("input", { type: "text", placeholder: "Search Hugging Face\u2026", id: "cvt-hf-q", style: { flex:1 } });
-  var sortSel = el("select", { id: "cvt-hf-sort", class: "cvt-select-sm", title: "Sort by" });
-  HF_SORTS.forEach(function(s) { sortSel.appendChild(el("option", { value: s }, s)); });
+  var row1 = el("div", { class: "cvt-row cvt-search-row" });
+  var qIn = el("input", { type: "text", placeholder: "Search Hugging Face models", id: "cvt-hf-q",
+    "aria-label": "Search Hugging Face models" });
+  var sortSel = el("select", { id: "cvt-hf-sort", class: "cvt-select-sm", title: "Sort by",
+    "aria-label": "Sort results by" });
+  var HF_SORT_LABELS = { downloads: "Downloads", likes: "Likes", trending_score: "Trending",
+    createdAt: "Newest", lastModified: "Recently Updated" };
+  HF_SORTS.forEach(function(s) { sortSel.appendChild(el("option", { value: s }, HF_SORT_LABELS[s] || s)); });
+  sortSel.value = S.hf.sort || "downloads";
   row1.appendChild(qIn); row1.appendChild(sortSel); sb.appendChild(row1);
 
-  var row2 = el("div", { class: "cvt-row", style: { flexWrap:"wrap", gap:"4px", alignItems:"center" } });
-  var ptSel = el("select", { id: "cvt-hf-pt", class: "cvt-select-sm", title: "Pipeline" });
+  var row2 = el("div", { class: "cvt-row cvt-filter-controls cvt-hf-filters" });
+  var ptSel = el("select", { id: "cvt-hf-pt", class: "cvt-select-sm", title: "Pipeline",
+    "aria-label": "Pipeline" });
   HF_PIPELINES.forEach(function(p) { ptSel.appendChild(el("option", { value: p }, p || "Any pipeline")); });
-  var libSel = el("select", { id: "cvt-hf-lib", class: "cvt-select-sm", title: "Library" });
+  var libSel = el("select", { id: "cvt-hf-lib", class: "cvt-select-sm", title: "Library",
+    "aria-label": "Library" });
   HF_LIBRARIES.forEach(function(l) { libSel.appendChild(el("option", { value: l }, l || "Any library")); });
-  var authorIn = el("input", { type: "text", placeholder: "Author", style: { flex:"0 0 auto", width:"100px", fontSize:"11px" } });
-  var goBtn = el("button", { class: "cvt-btn", style: { flex:"0 0 auto" } }, "\uD83D\uDD0D");
+  var authorIn = el("input", { type: "text", placeholder: "Author\u2026", autocomplete: "off",
+    "aria-label": "Filter by author" });
+  var goBtn = el("button", { class: "cvt-search-btn cvt-search-btn-hf", type: "button" });
+  var _hfGoIc = svgIcon("search", 20);
+  if (_hfGoIc) goBtn.appendChild(_hfGoIc);
+  goBtn.appendChild(el("span", {}, "Search"));
   row2.appendChild(ptSel); row2.appendChild(libSel); row2.appendChild(authorIn); row2.appendChild(goBtn);
   sb.appendChild(row2);
   pane.appendChild(sb);
 
   var grid = el("div", { class: "cvt-grid", id: "cvt-hf-grid" });
+  var empty = el("div", { class: "cvt-empty cvt-empty-hero" });
+  function _setHFEmpty(kind, detail) {
+    empty.innerHTML = "";
+    if (kind === "error") {
+      empty.appendChild(el("div", { class: "cvt-empty-title" }, "Could not load Hugging Face results"));
+      empty.appendChild(el("div", { class: "cvt-empty-text" }, detail || "Try again in a moment."));
+      var retryBtn = el("button", { class: "cvt-empty-cta", type: "button" }, "Try again");
+      retryBtn.onclick = function() { _runHFSearch(); };
+      empty.appendChild(el("div", { class: "cvt-empty-actions" }, retryBtn));
+      return;
+    }
+    if (kind === "no-results") {
+      empty.appendChild(el("div", { class: "cvt-empty-title" }, "No Hugging Face models match"));
+      empty.appendChild(el("div", { class: "cvt-empty-text" },
+        "Try a different query, or clear the author and filters."));
+      var againBtn = el("button", { class: "cvt-empty-cta", type: "button" }, "Show popular models");
+      againBtn.onclick = function() {
+        qIn.value = ""; authorIn.value = "";
+        ptSel.value = ""; libSel.value = "";
+        _srch();
+      };
+      empty.appendChild(el("div", { class: "cvt-empty-actions" }, againBtn));
+      return;
+    }
+    empty.appendChild(el("div", { class: "cvt-empty-title" }, "Find models on Hugging Face"));
+    empty.appendChild(el("div", { class: "cvt-empty-text" },
+      "Search by name, or press Search to see the most downloaded models."));
+    var startBtn = el("button", { class: "cvt-empty-cta", type: "button" }, "Show popular models");
+    startBtn.onclick = function() { _srch(); };
+    empty.appendChild(el("div", { class: "cvt-empty-actions" }, startBtn));
+  }
+  _setHFEmpty("initial");
+  empty.style.display = "";
   pane.appendChild(grid);
+  pane.appendChild(empty);
 
-  var pager = el("div", { class: "cvt-pager" });
-  var prevBtn = el("button", { class: "cvt-btn ghost" }, "\u2190 Prev");
-  var pageInfo = el("span", { class: "page-info" }, "");
-  var nextBtn = el("button", { class: "cvt-btn ghost" }, "Next \u2192");
+  var hfMeta = el("div", { class: "cvt-results-meta", "aria-live": "polite" });
+  var pager = el("div", { class: "cvt-pager cvt-pager-bottom" });
+  var prevBtn = el("button", { class: "cvt-pagebtn", type: "button",
+    title: "Previous page", "aria-label": "Previous page" });
+  var _hPrev = svgIcon("chevron-left", 18); if (_hPrev) prevBtn.appendChild(_hPrev);
+  prevBtn.appendChild(el("span", {}, "Prev"));
+  var pageInfo = el("span", { class: "cvt-pagenum" }, "1");
+  var nextBtn = el("button", { class: "cvt-pagebtn", type: "button",
+    title: "Next page", "aria-label": "Next page" });
+  nextBtn.appendChild(el("span", {}, "Next"));
+  var _hNext = svgIcon("chevron-right", 18); if (_hNext) nextBtn.appendChild(_hNext);
   pager.appendChild(prevBtn); pager.appendChild(pageInfo); pager.appendChild(nextBtn);
-  pane.appendChild(pager);
+  // Above the results, as in the mockup: Prev / page / Next, then the grid.
+  pane.insertBefore(hfMeta, grid);
+  pane.insertBefore(pager, hfMeta);
   prevBtn.onclick = function() { _goHFPage(-1); };
   nextBtn.onclick = function() { _goHFPage(1); };
+  _updateHFPager();
 
   function _scrollHFTop() {
     var box = (pane.scrollHeight > pane.clientHeight) ? pane : (pane.parentElement || pane);
@@ -2308,9 +2639,18 @@ function renderHF(pane) {
     if (count) bits.push(count + (count === 1 ? " repo" : " repos"));
     else bits.push("no results");
     if (S.hf.done && count) bits.push("end of results");
-    pageInfo.textContent = bits.join(" \u00B7 ");
+    var detail = bits.join(" \u00B7 ");
+    pageInfo.textContent = String(page);
+    pageInfo.title = detail;
+    pageInfo.setAttribute("aria-label", detail);
+    pageInfo.style.visibility = count ? "" : "hidden";
     prevBtn.disabled = page <= 1;
     nextBtn.disabled = S.hf.done;
+    // Paging controls only when there is more than one page to move between.
+    var showPager = count > 0 && (page > 1 || !S.hf.done);
+    pager.style.display = showPager ? "" : "none";
+    hfMeta.textContent = count ? detail : "";
+    hfMeta.style.display = count ? "" : "none";
   }
 
   // Discrete pages: a page replaces the grid and jumps back to the top.
@@ -2328,6 +2668,7 @@ function renderHF(pane) {
     if (_hfLoading) return;
     _hfLoading = true;
     grid.innerHTML = '<div class="cvt-spinner"></div>';
+    empty.style.display = "none";
     var params = new URLSearchParams({
       query: S.hf.query, sort: S.hf.sort,
       limit: String(HF_PAGE), skip: String(((S.hf.page || 1) - 1) * HF_PAGE),
@@ -2341,15 +2682,20 @@ function renderHF(pane) {
       S.hf.done = !d.hasMore || !items.length;
       grid.innerHTML = "";
       if (!items.length) {
-        grid.innerHTML = '<div class="cvt-empty" style="grid-column:1/-1">No models found</div>';
+        grid.innerHTML = "";
+        _setHFEmpty("no-results");
+        empty.style.display = "";
       } else {
+        empty.style.display = "none";
         var frag = document.createDocumentFragment();
         items.forEach(function(m) { frag.appendChild(_hfCard(m)); });
         grid.appendChild(frag);
       }
       _updateHFPager();
     }).catch(function(e) {
-      grid.innerHTML = '<div class="cvt-empty" style="grid-column:1/-1;color:#f88">Error: ' + e.message + '</div>';
+      grid.innerHTML = "";
+      _setHFEmpty("error", e.message);
+      empty.style.display = "";
       _updateHFPager();
     }).then(function() { _hfLoading = false; });
   }
@@ -2823,10 +3169,15 @@ function _historyRow(h, onChange) {
         : null)));
   var acts = el("div", { class: "cvt-hist-acts" });
   if (h.source !== "hf" && (h.url || h.model_version_id)) {
-    acts.appendChild(el("button", { class: "cvt-btn-xs", title: "Download this again",
-      onclick: function () { _redownloadFromHistory(h); } }, "\u21BB"));
+    var againBtn = el("button", { class: "cvt-btn-xs", type: "button",
+      title: "Download this again", "aria-label": "Download " + (h.filename || h.name || "this file") + " again",
+      onclick: function () { _redownloadFromHistory(h); } });
+    var againIc = svgIcon("refresh", 14);
+    if (againIc) againBtn.appendChild(againIc); else againBtn.textContent = "\u21BB";
+    acts.appendChild(againBtn);
   }
-  acts.appendChild(el("button", { class: "cvt-btn-xs", title: "Forget this entry",
+  acts.appendChild(el("button", { class: "cvt-btn-xs", type: "button",
+    title: "Forget this entry", "aria-label": "Forget " + (h.filename || h.name || "this entry"),
     onclick: function () {
       _api("/civitai/history-delete", { method: "POST", body: JSON.stringify({ id: h.id }) })
         .then(function () { if (onChange) onChange(); })
@@ -2842,8 +3193,13 @@ function _renderHistory() {
     _historyEl.innerHTML = "";
     var items = d.items || [];
     if (!items.length) {
-      _historyEl.appendChild(el("div", { class: "cvt-empty" },
-        "Nothing here yet. Finished downloads are listed once the queue forgets them."));
+      var emptyBox = el("div", { class: "cvt-empty cvt-dl-empty" });
+      emptyBox.appendChild(el("div", { class: "cvt-empty-title" }, "No downloads yet"));
+      emptyBox.appendChild(el("div", { class: "cvt-empty-text" },
+        (S.downloads && S.downloads.length)
+          ? "Finished downloads are listed here once the queue clears them."
+          : "Download a model from the Civitai or Hugging Face tab and it will show up here."));
+      _historyEl.appendChild(emptyBox);
       return;
     }
     items.forEach(function (h) {
@@ -2873,26 +3229,30 @@ function renderDownloads(pane) {
   _dlListEl = null;
   _dlRows = {};
 
-  // Header (static)
-  _dlHeader = el("div", { style: { marginBottom:"10px", paddingBottom:"8px", borderBottom:"1px solid var(--civ-line)", flexShrink:0 } });
+  // Header (static). The old rule drew a divider under the chips; the
+  // mockup leaves that area open, so the border lives in CSS and is off.
+  _dlHeader = el("div", { class: "cvt-dl-header" });
 
-  var topRow = el("div", { class: "cvt-row" });
-  var refreshBtn = el("button", { class: "cvt-btn ghost" });
-  var _refreshIc = svgIcon("refresh", 13);
+  var topRow = el("div", { class: "cvt-row cvt-dl-actions" });
+  var refreshBtn = el("button", { class: "cvt-pagebtn cvt-dl-action", type: "button" });
+  var _refreshIc = svgIcon("refresh", 18);
   if (_refreshIc) { _refreshIc.classList.add("emoji-spin-slow"); refreshBtn.appendChild(_refreshIc); }
   else refreshBtn.appendChild(el("span", { class: "emoji-btn emoji-spin-slow" }, "\u21BB"));
-  refreshBtn.appendChild(document.createTextNode(" Refresh"));
+  refreshBtn.appendChild(document.createTextNode("Refresh"));
+  refreshBtn.title = "Refresh download queue and history";
   refreshBtn.onclick = _pollDl;
 
-  var clearBtn = el("button", { class: "cvt-btn ghost" });
-  var _clearIc = svgIcon("clear-completed", 13);
+  var clearBtn = el("button", { class: "cvt-pagebtn cvt-dl-action", type: "button" });
+  var _clearIc = svgIcon("clear-completed", 18);
   if (_clearIc) clearBtn.appendChild(_clearIc);
   else clearBtn.appendChild(el("span", { class: "emoji-btn" }, "\uD83E\uDDF9"));
-  clearBtn.appendChild(document.createTextNode(" Clear completed"));
+  clearBtn.appendChild(document.createTextNode("Clear completed"));
+  clearBtn.title = "Remove finished jobs from the queue list";
   clearBtn.onclick = function() {
     clearBtn.disabled = true;
     _api("/civitai/downloads-clear", { method:"POST", body:JSON.stringify({}) }).then(function(r) {
-      _toast((r && r.cleared ? r.cleared : 0) + " job(s) cleared", "ok");
+      var n = (r && r.cleared) ? r.cleared : 0;
+      _toast(n === 1 ? "1 job cleared" : n + " jobs cleared", "ok");
       _pollDl();
     }).catch(function(e) { _toast("Clear failed: " + e.message, "error"); })
       .then(function() { clearBtn.disabled = false; });
@@ -2940,9 +3300,12 @@ function renderDownloads(pane) {
   pane.appendChild(_dlListEl);
 
   // ---- History ----
-  var histHead = el("div", { class: "cvt-hist-head" });
-  histHead.appendChild(el("span", {}, "\uD83D\uDDD3 History"));
-  var histClear = el("button", { class: "cvt-btn ghost" }, "Clear history");
+  var histHead = el("div", { class: "cvt-hist-head cvt-hist-head-v2" });
+  histHead.appendChild(el("span", { class: "cvt-hist-title" }, "History"));
+  var histClear = el("button", { class: "cvt-pagebtn cvt-clear-history", type: "button" });
+  var _histIc = svgIcon("clear-history", 16);
+  if (_histIc) histClear.appendChild(_histIc);
+  histClear.appendChild(el("span", {}, "Clear history"));
   histClear.onclick = function () {
     histClear.disabled = true;
     _api("/civitai/history-clear", { method: "POST", body: JSON.stringify({}) })
@@ -3053,14 +3416,27 @@ function _pollDl() {
       _dlCountEl.textContent = (filter === "all")
         ? S.downloads.length + " job(s)"
         : shown.length + " of " + S.downloads.length + " job(s)";
+      _dlCountEl.style.display = S.downloads.length ? "" : "none";
+    }
+
+    // Keep the history placeholder honest once the queue state is known.
+    var histEmpty = _historyEl && _historyEl.querySelector(".cvt-dl-empty");
+    if (histEmpty) {
+      histEmpty.textContent = S.downloads.length
+        ? "Nothing here yet. Finished downloads are listed once the queue forgets them."
+        : "No Models Are Downloaded";
     }
 
     // True diff rendering: update rows in place, only add/remove when jobs change
     if (!shown.length) {
       _dlRows = {};
       _dlListEl.innerHTML = "";
-      _dlListEl.appendChild(el("div", { class: "cvt-empty" },
-        S.downloads.length ? "No jobs match this filter." : "No downloads yet."));
+      // With no jobs at all the history box below carries the one big empty
+      // state; only a filtered-to-nothing list needs its own message.
+      if (S.downloads.length) {
+        _dlListEl.appendChild(el("div", { class: "cvt-empty cvt-empty-hero cvt-dl-empty" },
+          "No jobs match this filter."));
+      }
     } else {
       // Remove the empty placeholder if present
       var empty = _dlListEl.querySelector(".cvt-empty");
@@ -3350,13 +3726,14 @@ function renderLocal(pane, force) {
     _buildLocalUI(pane, d);
   }).catch(function(e) {
     pane.innerHTML = "";
-    var errBox = el("div", { class: "cvt-empty", style: { padding:"30px 20px", textAlign:"center" } },
-      el("div", { style: { fontSize:"16px", marginBottom:"8px" } }, "\u26A0\uFE0F"),
-      el("div", { style: { fontWeight:600, marginBottom:"6px" } }, "Could not scan local models"),
-      el("div", { style: { fontSize:"11px", color:"var(--civ-text-mute)" } }, e.message || "Unknown error"),
-      el("button", { class: "cvt-btn ghost", style: { marginTop:"14px" } },
-        el("span", { class: "emoji-btn emoji-spin-slow" }, "\u21BB"), " Retry"));
-    errBox.querySelector("button").onclick = function() { renderLocal(pane); };
+    var errBox = el("div", { class: "cvt-empty cvt-local-empty" });
+    errBox.appendChild(el("div", { class: "cvt-empty-title" }, "Could not scan local models"));
+    errBox.appendChild(el("div", { class: "cvt-empty-text" }, e.message || "Unknown error"));
+    var retryLocal = el("button", { class: "cvt-empty-cta", type: "button" }, "Try again");
+    var retryIc = svgIcon("refresh", 15);
+    if (retryIc) retryLocal.insertBefore(retryIc, retryLocal.firstChild);
+    retryLocal.onclick = function() { renderLocal(pane); };
+    errBox.appendChild(el("div", { class: "cvt-empty-actions" }, retryLocal));
     pane.appendChild(errBox);
   });
 }
@@ -3365,7 +3742,7 @@ function _buildLocalUI(pane, data) {
   pane.innerHTML = "";
 
   // Header
-  var header = el("div", { style: { display:"flex", alignItems:"center", gap:"8px", marginBottom:"10px", paddingBottom:"8px", borderBottom:"1px solid var(--civ-line)", flexShrink:0 } });
+  var header = el("div", { class: "cvt-local-header" });
   var totalSize = 0;
   S.local.models.forEach(function(m) {
     if (m.size) {
@@ -3381,26 +3758,39 @@ function _buildLocalUI(pane, data) {
     }
   });
   var sizeStr = totalSize >= 1 ? totalSize.toFixed(1) + " GB" : (totalSize * 1024).toFixed(0) + " MB";
-  var count = el("span", { class: "cvt-local-count", style: { flex:"1", textAlign:"left" } },
-    S.local.models.length + " model(s)" + (totalSize > 0 ? " \u00B7 \uD83D\uDCBE " + sizeStr : ""));
-  count.title = "Scanned " + (data.count || S.local.models.length) + " models";
-    var browseBtn = el("button", { class: "cvt-btn ghost" },
-      el("span", { class: "emoji-btn emoji-float" }, "\uD83D\uDD0D"), " Browse");
+  var nModels = S.local.models.length;
+  var count = el("span", { class: "cvt-local-count" },
+    nModels + (nModels === 1 ? " model" : " models") + (totalSize > 0 ? " \u00B7 " + sizeStr : ""));
+  count.title = "Scanned " + (data.count || nModels) + " models";
+  var browseBtn = el("button", { class: "cvt-btn ghost cvt-local-btn", type: "button",
+    title: "Browse models on Civitai" });
+  var _lBrowseIc = svgIcon("search", 15);
+  if (_lBrowseIc) browseBtn.appendChild(_lBrowseIc);
+  browseBtn.appendChild(el("span", {}, "Browse models"));
   browseBtn.onclick = function() { if (S.root) S.root.dispatchEvent(new CustomEvent("civitai:show-tab", { detail: "civitai" })); };
-  var refreshBtn = el("button", { class: "cvt-btn ghost" },
-    el("span", { class: "emoji-btn emoji-spin-slow" }, "\u21BB"), " Refresh");
+  var refreshBtn = el("button", { class: "cvt-btn ghost cvt-local-btn", type: "button",
+    title: "Scan the models folder again" });
+  var _lRefreshIc = svgIcon("refresh", 15);
+  if (_lRefreshIc) { _lRefreshIc.classList.add("emoji-spin-slow"); refreshBtn.appendChild(_lRefreshIc); }
+  else refreshBtn.appendChild(el("span", { class: "emoji-btn emoji-spin-slow" }, "\u21BB"));
+  refreshBtn.appendChild(el("span", {}, "Refresh"));
   refreshBtn.onclick = function() { renderLocal(pane, true); };
   header.appendChild(count); header.appendChild(browseBtn); header.appendChild(refreshBtn);
   pane.appendChild(header);
 
   // Filter row
-  var filterRow = el("div", { class: "cvt-row", style: { marginBottom:"8px", flexWrap:"wrap" } });
-  var filterIn = el("input", { type: "text", placeholder: "Filter models\u2026", style: { flex:"1", minWidth:"100px" } });
+  var filterRow = el("div", { class: "cvt-row cvt-local-tools" });
+  var filterIn = el("input", { type: "text", placeholder: "Filter models\u2026",
+    "aria-label": "Filter local models" });
   filterRow.appendChild(filterIn);
-  var scanBtn = el("button", { class: "cvt-btn ghost", style: { padding:"3px 8px", fontSize:"10px" } }, "\uD83D\uDD0D Scan");
-  var tagBtn = el("button", { class: "cvt-btn ghost", style: { padding:"3px 8px", fontSize:"10px" } }, "\uD83C\uDFF7 Tag");
-  var cleanBtn = el("button", { class: "cvt-btn ghost", style: { padding:"3px 8px", fontSize:"10px" } }, "\uD83E\uDDF9 Clean");
-  var orgBtn = el("button", { class: "cvt-btn ghost", style: { padding:"3px 8px", fontSize:"10px" } }, "\uD83D\uDCC2 Org");
+  var scanBtn = el("button", { class: "cvt-btn ghost cvt-local-tool", type: "button",
+    title: "Scan the models folder again" }, "Scan");
+  var tagBtn = el("button", { class: "cvt-btn ghost cvt-local-tool", type: "button",
+    title: "Auto-tag models from their preview metadata" }, "Tag");
+  var cleanBtn = el("button", { class: "cvt-btn ghost cvt-local-tool", type: "button",
+    title: "Check for duplicate or misplaced files" }, "Clean");
+  var orgBtn = el("button", { class: "cvt-btn ghost cvt-local-tool", type: "button",
+    title: "Organize files into type folders" }, "Organize");
   filterRow.appendChild(scanBtn); filterRow.appendChild(tagBtn); filterRow.appendChild(cleanBtn); filterRow.appendChild(orgBtn);
   pane.appendChild(filterRow);
   scanBtn.onclick = function() { renderLocal(pane, true); };
@@ -3415,16 +3805,18 @@ function _buildLocalUI(pane, data) {
   // Empty state
   if (!S.local.models.length) {
     grid.style.display = "block";
-    grid.appendChild(el("div", { class: "cvt-empty", style: { marginTop:"20px" } },
-      el("div", { style: { fontSize:"32px", marginBottom:"12px" } }, "\uD83D\uDCED"),
-      el("div", { style: { fontSize:"14px", fontWeight:600, marginBottom:"6px" } }, "No models found"),
-      el("div", { style: { fontSize:"11px", color:"var(--civ-text-mute)", marginBottom:"16px" } },
-        "Download models from the Browse or HF tabs and they'll appear here."),
-      el("div", { style: { display:"flex", gap:"8px", justifyContent:"center" } },
-        el("button", { class: "cvt-btn", onclick: function() { if (S.root) S.root.dispatchEvent(new CustomEvent("civitai:show-tab", { detail: "civitai" })); } },
-          "\uD83D\uDD0D Browse Civitai"),
-        el("button", { class: "cvt-btn ghost", onclick: function() { if (S.root) S.root.dispatchEvent(new CustomEvent("civitai:show-tab", { detail: "hf" })); } },
-          "\uD83E\uDD17 Browse HuggingFace"))));
+    var emptyBox = el("div", { class: "cvt-empty cvt-local-empty" });
+    emptyBox.appendChild(el("div", { class: "cvt-empty-title" }, "No local models found"));
+    emptyBox.appendChild(el("div", { class: "cvt-empty-text" },
+      "Download a model from Civitai or Hugging Face and it will appear here."));
+    var emptyActs = el("div", { class: "cvt-empty-actions" });
+    var goCiv = el("button", { class: "cvt-empty-cta", type: "button" }, "Browse Civitai");
+    goCiv.onclick = function() { if (S.root) S.root.dispatchEvent(new CustomEvent("civitai:show-tab", { detail: "civitai" })); };
+    var goHF = el("button", { class: "cvt-empty-chip", type: "button" }, "Browse Hugging Face");
+    goHF.onclick = function() { if (S.root) S.root.dispatchEvent(new CustomEvent("civitai:show-tab", { detail: "hf" })); };
+    emptyActs.appendChild(goCiv); emptyActs.appendChild(goHF);
+    emptyBox.appendChild(emptyActs);
+    grid.appendChild(emptyBox);
     return;
   }
 
@@ -3492,7 +3884,7 @@ function _localCard(m, grid, filterIn) {
 
   var meta = el("div", { class: "meta" });
   meta.appendChild(el("span", {}, m.type || "?"));
-  if (m.base_model) meta.appendChild(el("span", { style: { fontSize:"9px", opacity:".6" } }, m.base_model));
+  if (m.base_model) meta.appendChild(el("span", { class: "cvt-local-base", title: m.base_model }, m.base_model));
   meta.appendChild(makeBandBadge(localBand));
   body.appendChild(meta);
   card.appendChild(body);
@@ -3507,7 +3899,7 @@ function renderSettings(pane) {
   var s = el("div", { class: "cvt-settings" });
 
   // API Keys
-  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "\uD83D\uDD11 API Keys"));
+  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "API keys"));
 
   var apiGroup = el("div", { class: "group" });
   var apiHeader = el("div", { class: "cvt-settings-row" });
@@ -3519,9 +3911,11 @@ function renderSettings(pane) {
   var apiIn = el("input", { type: "password", placeholder: "Paste your Civitai API key\u2026", autocomplete: "off" });
   apiGroup.appendChild(apiIn);
   var apiBtns = el("div", { class: "cvt-settings-btns" });
-  var apiSaveBtn = el("button", { class: "cvt-btn cvt-btn-xs" }, "\uD83D\uDCBE Save");
-  var apiShowBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs" }, "\uD83D\uDC41");
-  var apiClearBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs" }, "\uD83D\uDDD1");
+  var apiSaveBtn = el("button", { class: "cvt-btn cvt-btn-xs", type: "button", title: "Save Civitai API key" }, "Save");
+  var apiShowBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs", type: "button",
+    "aria-label": "Show Civitai API key" }, "Show");
+  var apiClearBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs", type: "button",
+    title: "Remove saved Civitai API key", "aria-label": "Remove saved Civitai API key" }, "Clear");
   apiBtns.appendChild(apiSaveBtn); apiBtns.appendChild(apiShowBtn); apiBtns.appendChild(apiClearBtn);
   apiGroup.appendChild(apiBtns);
   var apiStatus = el("div", { class: "cvt-settings-status" });
@@ -3530,7 +3924,7 @@ function renderSettings(pane) {
 
   var hfGroup = el("div", { class: "group" });
   var hfHeader = el("div", { class: "cvt-settings-row" });
-  hfHeader.appendChild(el("span", { class: "cvt-settings-label" }, "\uD83E\uDD17 Hugging Face Token"));
+  hfHeader.appendChild(el("span", { class: "cvt-settings-label" }, "Hugging Face token"));
   var hfBadge = el("span", { class: "cvt-settings-badge" }, "not set");
   hfHeader.appendChild(hfBadge);
   hfGroup.appendChild(hfHeader);
@@ -3538,9 +3932,11 @@ function renderSettings(pane) {
   var hfIn = el("input", { type: "password", placeholder: "Paste your HF token\u2026", autocomplete: "off" });
   hfGroup.appendChild(hfIn);
   var hfBtns = el("div", { class: "cvt-settings-btns" });
-  var hfSaveBtn = el("button", { class: "cvt-btn cvt-btn-xs" }, "\uD83D\uDCBE Save");
-  var hfShowBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs" }, "\uD83D\uDC41");
-  var hfClearBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs" }, "\uD83D\uDDD1");
+  var hfSaveBtn = el("button", { class: "cvt-btn cvt-btn-xs", type: "button", title: "Save Hugging Face token" }, "Save");
+  var hfShowBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs", type: "button",
+    "aria-label": "Show Hugging Face token" }, "Show");
+  var hfClearBtn = el("button", { class: "cvt-btn ghost cvt-btn-xs", type: "button",
+    title: "Remove saved Hugging Face token", "aria-label": "Remove saved Hugging Face token" }, "Clear");
   hfBtns.appendChild(hfSaveBtn); hfBtns.appendChild(hfShowBtn); hfBtns.appendChild(hfClearBtn);
   hfGroup.appendChild(hfBtns);
   var hfStatus = el("div", { class: "cvt-settings-status" });
@@ -3548,7 +3944,7 @@ function renderSettings(pane) {
   s.appendChild(hfGroup);
 
   // Preferences
-  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "\u2699\uFE0F Preferences"));
+  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "Preferences"));
   var prefsGroup = el("div", { class: "group" });
   var cbMeta = el("input", { type: "checkbox" });
   var cbPrev = el("input", { type: "checkbox" });
@@ -3566,11 +3962,11 @@ function renderSettings(pane) {
   };
   var cbCompact = el("input", { type: "checkbox" });
   cbCompact.onchange = function() { if (cbCompact.checked) S.root.classList.add("compact"); else S.root.classList.remove("compact"); };
-  [[cbMeta,"\uD83D\uDCC4 Save .civitai.json metadata alongside models"],
-   [cbPrev,"\uD83D\uDDBC\uFE0F Save preview images alongside models"],
-   [cbHash,"\uD83D\uDD10 Verify SHA256 hash after download"],
-   [cbNsfwBlur,"\uD83D\uDE48 Blur NSFW images (R / X / XXX) in card grid and previews"],
-   [cbCompact,"\uD83D\uDCCA Compact grid mode (smaller cards, more columns)"]].forEach(function(item) {
+  [[cbMeta,"Save .civitai.json metadata alongside models"],
+   [cbPrev,"Save preview images alongside models"],
+   [cbHash,"Verify SHA-256 hash after download"],
+   [cbNsfwBlur,"Blur NSFW images (R / X / XXX) in cards and previews"],
+   [cbCompact,"Compact grid (smaller cards, more columns)"]].forEach(function(item) {
     var kids = [item[0], el("span", {}, item[1])];
     if (item[0] === cbCompact) {
       // Show the layout the toggle will apply: two panes when off, three when on.
@@ -3591,7 +3987,7 @@ function renderSettings(pane) {
   });
   // Blur threshold + band legend
   prefsGroup.appendChild(el("div", { class: "cvt-settings-row", style: { marginTop:"6px" } },
-    el("span", { class: "cvt-settings-label" }, "\uD83D\uDCA7 Blur content rated"),
+    el("span", { class: "cvt-settings-label" }, "Blur content rated"),
     blurSel));
   prefsGroup.appendChild(el("div", { class: "cvt-settings-hint" },
     "Only the NSFW bands (X = graphic nudity, XXX = overtly sexual) are blurred by default. " +
@@ -3610,7 +4006,7 @@ function renderSettings(pane) {
     S.settings.imageQuality = iqSel.value;
   };
   prefsGroup.appendChild(el("div", { class: "cvt-settings-row", style: { marginTop:"6px" } },
-    el("span", { class: "cvt-settings-label" }, "\uD83D\uDDBC\uFE0F Image quality"), iqSel));
+    el("span", { class: "cvt-settings-label" }, "Image quality"), iqSel));
   prefsGroup.appendChild(el("div", { class: "cvt-settings-hint" },
     "Size of every card, gallery and lightbox image. Balanced \u2192 24 KB per card " +
     "thumbnail and 114 KB per lightbox image; Data saver \u2192 12 KB and 52 KB. " +
@@ -3625,7 +4021,7 @@ function renderSettings(pane) {
   s.appendChild(prefsGroup);
 
   // Network
-  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "\uD83C\uDF10 Network"));
+  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "Network"));
   var netGroup = el("div", { class: "group" });
   netGroup.appendChild(el("div", { class: "cvt-settings-row" }, el("span", { class: "cvt-settings-label" }, "Civitai API Domain"), el("span", { class: "cvt-settings-hint", style:{fontSize:"10px"} }, "Switch if main domain is blocked")));
   var baseSel = el("select");
@@ -3635,7 +4031,7 @@ function renderSettings(pane) {
   s.appendChild(netGroup);
 
   // Downloads: where files go, and what happens once they land
-  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "\u2B07\uFE0F Downloads"));
+  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "Downloads"));
   var dlGroup = el("div", { class: "group" });
 
   var tplIn = el("input", { type: "text", placeholder: "e.g. {creator}/{model}/{version}" });
@@ -3643,7 +4039,7 @@ function renderSettings(pane) {
   var tplPrev = el("div", { class: "cvt-settings-hint" }, _nameTemplatePreview(tplIn.value));
   tplIn.oninput = function() { tplPrev.textContent = _nameTemplatePreview(tplIn.value); };
   dlGroup.appendChild(el("div", { class: "cvt-settings-row" },
-    el("span", { class: "cvt-settings-label" }, "\uD83D\uDCC2 Naming template")));
+    el("span", { class: "cvt-settings-label" }, "Naming template")));
   dlGroup.appendChild(tplIn);
 
   var tplPresets = el("div", { class: "cvt-tpl-presets" });
@@ -3698,10 +4094,10 @@ function renderSettings(pane) {
   s.appendChild(dlGroup);
 
   // Quick Actions
-  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "\u26A1 Quick Actions"));
+  s.appendChild(el("div", { class: "cvt-settings-section-title" }, "Quick actions"));
   var qaGroup = el("div", { class: "group" });
   var qaGrid = el("div", { class: "cvt-settings-actions-grid" });
-  [["\uD83D\uDD04 Refresh Nodes","Reload all node model dropdowns",function(){try{var r=app.refreshComboInNodes&&app.refreshComboInNodes();Promise.resolve(r).then(function(){_toast("Nodes refreshed","ok")}).catch(function(e){_toast("Error: "+(e&&e.message||e),"error")});}catch(e){_toast("Error: "+e.message,"error")}}]].forEach(function(a){
+  [["Refresh nodes","Reload all node model dropdowns",function(){try{var r=app.refreshComboInNodes&&app.refreshComboInNodes();Promise.resolve(r).then(function(){_toast("Nodes refreshed","ok")}).catch(function(e){_toast("Error: "+(e&&e.message||e),"error")});}catch(e){_toast("Error: "+e.message,"error")}}]].forEach(function(a){
     var card = el("div",{class:"cvt-settings-action-card",onclick:a[2]});
     card.appendChild(el("div",{class:"cvt-settings-action-title"},a[0]));
     card.appendChild(el("div",{class:"cvt-settings-action-desc"},a[1]));
@@ -3712,9 +4108,9 @@ function renderSettings(pane) {
 
   // Bottom buttons
   var actionBar = el("div",{class:"cvt-settings-bottom"});
-  var saveBtn = el("button",{class:"cvt-btn"},"\u2714\uFE0F Save All Settings");
-  var testBtn = el("button",{class:"cvt-btn ghost"},"\uD83D\uDD0C Test Connection");
-  var clearCacheBtn = el("button",{class:"cvt-btn ghost"},"\uD83E\uDDF9 Clear Cache");
+  var saveBtn = el("button",{class:"cvt-btn",type:"button"},"Save all settings");
+  var testBtn = el("button",{class:"cvt-btn ghost",type:"button"},"Test connection");
+  var clearCacheBtn = el("button",{class:"cvt-btn ghost",type:"button"},"Clear cache");
   actionBar.appendChild(saveBtn); actionBar.appendChild(testBtn); actionBar.appendChild(clearCacheBtn);
   s.appendChild(actionBar);
   var sStatus = el("div",{class:"cvt-settings-status",style:{textAlign:"center",marginTop:"6px"}});
@@ -3737,17 +4133,23 @@ function renderSettings(pane) {
     if(cfg.has_token){hfBadge.className="cvt-settings-badge active";hfBadge.textContent="connected";}
   }).catch(function(){});
 
-  apiShowBtn.onclick=function(){if(apiIn.type==="password"){apiIn.type="text";apiShowBtn.textContent="\uD83D\uDE48";}else{apiIn.type="password";apiShowBtn.textContent="\uD83D\uDC41";}};
-  hfShowBtn.onclick=function(){if(hfIn.type==="password"){hfIn.type="text";hfShowBtn.textContent="\uD83D\uDE48";}else{hfIn.type="password";hfShowBtn.textContent="\uD83D\uDC41";}};
-  apiSaveBtn.onclick=function(){var v=apiIn.value.trim();if(!v){apiStatus.innerHTML="<span style='color:#e88'>Paste a key first.</span>";return;}apiSaveBtn.disabled=true;apiStatus.innerHTML="<span style='color:var(--civ-text-mute)'>Saving\u2026</span>";_cache.del("/civitai/settings");_api("/civitai/settings",{method:"POST",body:JSON.stringify({api_key:v})}).then(function(r){apiIn.value="";if(r.has_api_key){apiBadge.className="cvt-settings-badge active";apiBadge.textContent="connected";}apiStatus.innerHTML=r.has_api_key?"<span style='color:#6d6'>\u2713 API key saved</span>":"<span style='color:#cc9'>Key cleared</span>";}).catch(function(e){apiStatus.innerHTML="<span style='color:#e88'>Error: "+e.message+"</span>";}).then(function(){apiSaveBtn.disabled=false;});};
-  apiClearBtn.onclick=function(){if(!confirm("Remove the saved Civitai API key?"))return;_api("/civitai/settings",{method:"POST",body:JSON.stringify({api_key:""})}).then(function(){apiIn.value="";apiBadge.className="cvt-settings-badge";apiBadge.textContent="not set";apiStatus.innerHTML="<span style='color:#cc9'>Key removed</span>";}).catch(function(e){apiStatus.innerHTML="<span style='color:#e88'>Error: "+e.message+"</span>";});};
+  function _setShowBtn(btn, input, who) {
+    var show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.textContent = show ? "Hide" : "Show";
+    btn.setAttribute("aria-label", (show ? "Hide " : "Show ") + who);
+  }
+  apiShowBtn.onclick=function(){_setShowBtn(apiShowBtn, apiIn, "Civitai API key");};
+  hfShowBtn.onclick=function(){_setShowBtn(hfShowBtn, hfIn, "Hugging Face token");};
+  apiSaveBtn.onclick=function(){var v=apiIn.value.trim();if(!v){apiStatus.innerHTML="<span class='cvt-st-err'>Paste a key first.</span>";return;}apiSaveBtn.disabled=true;apiStatus.innerHTML="<span class='cvt-st-mute'>Saving\u2026</span>";_cache.del("/civitai/settings");_api("/civitai/settings",{method:"POST",body:JSON.stringify({api_key:v})}).then(function(r){apiIn.value="";if(r.has_api_key){apiBadge.className="cvt-settings-badge active";apiBadge.textContent="connected";}apiStatus.innerHTML=r.has_api_key?"<span class='cvt-st-ok'>\u2713 API key saved</span>":"<span class='cvt-st-warn'>Key cleared</span>";}).catch(function(e){apiStatus.innerHTML="<span class='cvt-st-err'>Error: "+e.message+"</span>";}).then(function(){apiSaveBtn.disabled=false;});};
+  apiClearBtn.onclick=function(){if(!confirm("Remove the saved Civitai API key?"))return;_api("/civitai/settings",{method:"POST",body:JSON.stringify({api_key:""})}).then(function(){apiIn.value="";apiBadge.className="cvt-settings-badge";apiBadge.textContent="not set";apiStatus.innerHTML="<span class='cvt-st-warn'>Key removed</span>";}).catch(function(e){apiStatus.innerHTML="<span class='cvt-st-err'>Error: "+e.message+"</span>";});};
   apiIn.onkeydown=function(e){if(e.key==="Enter")apiSaveBtn.click();};
-  hfSaveBtn.onclick=function(){var v=hfIn.value.trim();if(!v){hfStatus.innerHTML="<span style='color:#e88'>Paste a token first.</span>";return;}hfSaveBtn.disabled=true;hfStatus.innerHTML="<span style='color:var(--civ-text-mute)'>Saving\u2026</span>";_api("/civitai/hf/token",{method:"POST",body:JSON.stringify({token:v})}).then(function(r){hfIn.value="";if(r.has_token){hfBadge.className="cvt-settings-badge active";hfBadge.textContent="connected";}hfStatus.innerHTML=r.has_token?"<span style='color:#6d6'>\u2713 Token saved</span>":"<span style='color:#cc9'>Token cleared</span>";}).catch(function(e){hfStatus.innerHTML="<span style='color:#e88'>Error: "+e.message+"</span>";}).then(function(){hfSaveBtn.disabled=false;});};
-  hfClearBtn.onclick=function(){if(!confirm("Remove the saved HF token?"))return;_api("/civitai/hf/token",{method:"POST",body:JSON.stringify({token:""})}).then(function(){hfIn.value="";hfBadge.className="cvt-settings-badge";hfBadge.textContent="not set";hfStatus.innerHTML="<span style='color:#cc9'>Token removed</span>";}).catch(function(e){hfStatus.innerHTML="<span style='color:#e88'>Error: "+e.message+"</span>";});};
+  hfSaveBtn.onclick=function(){var v=hfIn.value.trim();if(!v){hfStatus.innerHTML="<span class='cvt-st-err'>Paste a token first.</span>";return;}hfSaveBtn.disabled=true;hfStatus.innerHTML="<span class='cvt-st-mute'>Saving\u2026</span>";_api("/civitai/hf/token",{method:"POST",body:JSON.stringify({token:v})}).then(function(r){hfIn.value="";if(r.has_token){hfBadge.className="cvt-settings-badge active";hfBadge.textContent="connected";}hfStatus.innerHTML=r.has_token?"<span class='cvt-st-ok'>\u2713 Token saved</span>":"<span class='cvt-st-warn'>Token cleared</span>";}).catch(function(e){hfStatus.innerHTML="<span class='cvt-st-err'>Error: "+e.message+"</span>";}).then(function(){hfSaveBtn.disabled=false;});};
+  hfClearBtn.onclick=function(){if(!confirm("Remove the saved HF token?"))return;_api("/civitai/hf/token",{method:"POST",body:JSON.stringify({token:""})}).then(function(){hfIn.value="";hfBadge.className="cvt-settings-badge";hfBadge.textContent="not set";hfStatus.innerHTML="<span class='cvt-st-warn'>Token removed</span>";}).catch(function(e){hfStatus.innerHTML="<span class='cvt-st-err'>Error: "+e.message+"</span>";});};
   hfIn.onkeydown=function(e){if(e.key==="Enter")hfSaveBtn.click();};
-  saveBtn.onclick=function(){saveBtn.disabled=true;sStatus.innerHTML="<span style='color:var(--civ-text-mute)'>Saving\u2026</span>";var body={network_choice:baseSel.value==="civitai.red"?"red":baseSel.value==="civitai.work"?"work":"com",save_metadata:cbMeta.checked,save_preview:cbPrev.checked,verify_sha256:cbHash.checked,nsfw_blur:cbNsfwBlur.checked,nsfw_blur_level:blurSel.value,compact_grid:cbCompact.checked,image_quality:iqSel.value,theme:S.root.classList.contains("light")?"light":"dark"};S.settings.saveMeta=cbMeta.checked;S.settings.savePrev=cbPrev.checked;S.settings.verifySha=cbHash.checked;S.settings.nsfwBlur=cbNsfwBlur.checked;window.__nsfwBlurLevel=blurSel.value;_cache.del("/civitai/settings");_api("/civitai/settings",{method:"POST",body:JSON.stringify(body)}).then(function(){sStatus.innerHTML="<span style='color:#6d6'>\u2713 All settings saved</span>";_toast("Settings saved","ok");}).catch(function(e){sStatus.innerHTML="<span style='color:#e88'>Error: "+e.message+"</span>";}).then(function(){saveBtn.disabled=false;});};
-  testBtn.onclick=function(){testBtn.disabled=true;sStatus.innerHTML="<span style='color:var(--civ-text-mute)'>Testing\u2026</span>";_api("/civitai/ping").then(function(r){sStatus.innerHTML=r.has_api_key?"<span style='color:#6d6'>\u2713 Connected \u2014 API key recognised</span>":"<span style='color:#cc9'>Connected \u2014 no API key (public only)</span>";}).catch(function(e){sStatus.innerHTML="<span style='color:#e88'>\u2717 Failed: "+e.message+"</span>";}).then(function(){testBtn.disabled=false;});};
-  clearCacheBtn.onclick=function(){clearCacheBtn.disabled=true;_api("/civitai/cache/clear",{method:"POST"}).then(function(r){_cache.clear();_toast("Cache cleared");sStatus.innerHTML="<span style='color:#6d6'>\u2713 Cache cleared</span>";}).catch(function(e){_toast("Clear failed: "+e.message,"error");}).then(function(){clearCacheBtn.disabled=false;});};
+  saveBtn.onclick=function(){saveBtn.disabled=true;sStatus.innerHTML="<span class='cvt-st-mute'>Saving\u2026</span>";var body={network_choice:baseSel.value==="civitai.red"?"red":baseSel.value==="civitai.work"?"work":"com",save_metadata:cbMeta.checked,save_preview:cbPrev.checked,verify_sha256:cbHash.checked,nsfw_blur:cbNsfwBlur.checked,nsfw_blur_level:blurSel.value,compact_grid:cbCompact.checked,image_quality:iqSel.value,theme:S.root.classList.contains("light")?"light":"dark"};S.settings.saveMeta=cbMeta.checked;S.settings.savePrev=cbPrev.checked;S.settings.verifySha=cbHash.checked;S.settings.nsfwBlur=cbNsfwBlur.checked;window.__nsfwBlurLevel=blurSel.value;_cache.del("/civitai/settings");_api("/civitai/settings",{method:"POST",body:JSON.stringify(body)}).then(function(){sStatus.innerHTML="<span class='cvt-st-ok'>\u2713 All settings saved</span>";_toast("Settings saved","ok");}).catch(function(e){sStatus.innerHTML="<span class='cvt-st-err'>Error: "+e.message+"</span>";}).then(function(){saveBtn.disabled=false;});};
+  testBtn.onclick=function(){testBtn.disabled=true;sStatus.innerHTML="<span class='cvt-st-mute'>Testing\u2026</span>";_api("/civitai/ping").then(function(r){sStatus.innerHTML=r.has_api_key?"<span class='cvt-st-ok'>\u2713 Connected \u2014 API key recognised</span>":"<span class='cvt-st-warn'>Connected \u2014 no API key (public only)</span>";}).catch(function(e){sStatus.innerHTML="<span class='cvt-st-err'>\u2717 Failed: "+e.message+"</span>";}).then(function(){testBtn.disabled=false;});};
+  clearCacheBtn.onclick=function(){clearCacheBtn.disabled=true;_api("/civitai/cache/clear",{method:"POST"}).then(function(r){_cache.clear();_toast("Cache cleared");sStatus.innerHTML="<span class='cvt-st-ok'>\u2713 Cache cleared</span>";}).catch(function(e){_toast("Clear failed: "+e.message,"error");}).then(function(){clearCacheBtn.disabled=false;});};
 }
 
 // ── 6. MOUNT ─────────────────────────────────────────────────────────

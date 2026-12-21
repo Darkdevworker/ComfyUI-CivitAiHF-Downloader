@@ -8,3 +8,7 @@ download_history.json
 __pycache__/
 *.pyc
 node_modules/
+
+models/
+input/
+
